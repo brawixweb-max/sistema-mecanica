@@ -3,6 +3,7 @@ import {
   moeda, centavosParaTexto, paraCentavos, paraEscala, escalaParaTexto, calcularItem, totalizar,
   formatarTelefone, normalizarTelefone, formatarPlaca, normalizarPlaca, placaValida, PIX_TIPOS,
 } from './comum.js';
+import { VERSAO } from './versao.js';
 
 const $app = document.getElementById('app');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -195,11 +196,6 @@ function telaLogin() {
 }
 
 // ---------- início ----------
-function saudacao() {
-  const h = Number(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }).format(new Date()));
-  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
-}
-
 /** Logo da oficina (public/logo.webp). Se não existir, mostra o nome cadastrado. */
 function htmlMarca(nome, classe = '') {
   return `<div class="marca-oficina ${classe}"><img src="/logo.webp" alt="${esc(nome)}" width="360" height="368" decoding="async">
@@ -221,7 +217,6 @@ async function telaInicio() {
     <div class="inicio">
       <header class="hero">
         ${htmlMarca(r.oficina_nome)}
-        <p class="saud">${saudacao()}! <span>O que deseja fazer?</span></p>
         <div class="hero-info">
           <a href="#/os"><b>${r.os_abertas}</b> OS em aberto</a>
           <a href="#/relatorios"><b>${moeda(r.a_receber?.total || 0)}</b> a receber</a>
@@ -242,6 +237,7 @@ async function telaInicio() {
         ${eu?.perfil === 'admin' ? '<a class="btn" href="#/admin">Admin BRAWIX</a>' : ''}
         <button class="btn perigo" id="sair">Sair</button>
       </div>
+      <p class="versao">Versão ${VERSAO}</p>
     </div>`;
   ligarMarca($app);
   document.getElementById('sair').onclick = async () => {
