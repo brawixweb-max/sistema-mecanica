@@ -14,7 +14,7 @@
       "binding": "DB",
       "database_name": "sistema-mecanica",
       // Banco PRÓPRIO desta oficina. Troque pelo ID gerado em: npx wrangler d1 create sistema-mecanica
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ea4580fc-9d98-4ea9-865a-76bf0bbcb8d6",
       "migrations_dir": "migrations"
     }
   ],
