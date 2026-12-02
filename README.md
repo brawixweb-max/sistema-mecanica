@@ -32,7 +32,8 @@ public/                  interface (servida como arquivos estáticos)
 migrations/0001_inicial.sql   estrutura do banco
 migrations/0002_pagamentos_relatorios.sql   etapa 2 (preserva todos os dados)
 migrations/0003_financeiro_despesas.sql     etapa 3 (aditiva: só cria tabelas/colunas)
-scripts/usuario.mjs      cria/redefine usuário pelo terminal (admin e recuperação)
+scripts/usuario.mjs      cria/redefine usuário pelo terminal (admin e recuperação) — Windows, macOS e Linux
+scripts/wrangler.mjs     chama o Wrangler do projeto sem npx/shell (compatível com Windows)
 scripts/backup.mjs       exporta o banco remoto para .sql
 tests/api.test.mjs       43 testes da API
 tests/etapa2.test.mjs    22 testes da etapa 2 (pagamentos, relatórios, e-mail)
@@ -228,6 +229,7 @@ npm run db:migrar:remoto
 # 3. Usuários (a senha é pedida no terminal)
 node scripts/usuario.mjs --perfil admin --login brawix --nome "BRAWIX Suporte" --email suporte@brawix.com.br --remoto
 node scripts/usuario.mjs --perfil oficina --login mecanico --nome "Nome do mecânico" --remoto
+#    funciona no PowerShell/CMD; a senha é digitada duas vezes e não aparece na tela
 #    (o acesso do mecânico também pode ser criado depois, na tela Admin BRAWIX)
 
 # 4. Publicar
