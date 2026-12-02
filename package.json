@@ -1,0 +1,15 @@
+{
+  "name": "sistema-mecanica",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sistema para oficina mecânica: clientes, veículos, orçamentos e ordens de serviço com PDF",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 execute sistema-mecanica --local --file=./schema.sql",
+    "db:remote": "wrangler d1 execute sistema-mecanica --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
