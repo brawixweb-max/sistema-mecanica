@@ -5,6 +5,8 @@ import * as cad from './cadastros';
 import * as doc from './documentos';
 import * as adm from './admin';
 import * as rel from './relatorios';
+import * as fin from './financeiro';
+import * as desp from './despesas';
 
 type Handler = (c: Ctx) => Promise<Response>;
 type Rota = [string, RegExp, string[], Handler, boolean?]; // método, padrão, params, handler, somenteAdmin
@@ -58,6 +60,18 @@ r('POST', '/api/os/:id/cancelar', doc.cancelarOS);
 r('POST', '/api/os/:id/recebimento', doc.registrarRecebimento);
 r('POST', '/api/os/:id/desfazer-recebimento', doc.desfazerRecebimento);
 r('POST', '/api/recebimentos', doc.recebimentoConjunto);
+
+r('GET', '/api/clientes/:id/financeiro', fin.financeiroCliente);
+r('GET', '/api/movimentos', fin.listarMovimentos);
+r('POST', '/api/movimentos', fin.criarMovimento);
+r('POST', '/api/movimentos/:id/estornar', fin.estornarMovimento);
+
+r('GET', '/api/despesas', desp.listarDespesas);
+r('POST', '/api/despesas', desp.criarDespesa);
+r('PUT', '/api/despesas/:id', desp.editarDespesa);
+r('DELETE', '/api/despesas/:id', desp.excluirDespesa);
+r('GET', '/api/despesas/categorias', desp.listarCategorias);
+r('POST', '/api/despesas/categorias', desp.criarCategoria);
 
 r('GET', '/api/relatorios', rel.relatorio);
 r('POST', '/api/relatorios/email', rel.enviarRelatorio);

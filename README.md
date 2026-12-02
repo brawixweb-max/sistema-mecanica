@@ -18,6 +18,8 @@ src/                     API (Cloudflare Worker, TypeScript)
   documentos.ts          orçamentos e ordens de serviço (snapshots, versões)
   admin.ts               área do administrador BRAWIX
   relatorios.ts          relatórios, fechamento por cliente e envio por e-mail (etapa 2)
+  financeiro.ts          recebimentos, pagamentos parciais, adiantamentos, uso de crédito e estornos (etapa 3)
+  despesas.ts            despesas da oficina e categorias (etapa 3)
   http.ts                utilitários (validação, paginação, histórico)
 public/                  interface (servida como arquivos estáticos)
   index.html, app.css
@@ -29,11 +31,14 @@ public/                  interface (servida como arquivos estáticos)
   manifest.webmanifest, sw.js, icons/   PWA instalável
 migrations/0001_inicial.sql   estrutura do banco
 migrations/0002_pagamentos_relatorios.sql   etapa 2 (preserva todos os dados)
+migrations/0003_financeiro_despesas.sql     etapa 3 (aditiva: só cria tabelas/colunas)
 scripts/usuario.mjs      cria/redefine usuário pelo terminal (admin e recuperação)
 scripts/backup.mjs       exporta o banco remoto para .sql
 tests/api.test.mjs       43 testes da API
 tests/etapa2.test.mjs    22 testes da etapa 2 (pagamentos, relatórios, e-mail)
 tests/mock-email.mjs     provedor de e-mail FALSO para testes locais
+tests/etapa3.test.mjs    18 testes da etapa 3 (recebimentos, créditos, estornos, despesas)
+tests/migracao.sh        confere a migração 0003 sobre um banco com dados das etapas 1 e 2
 tests/ui_test.py         teste de interface (iPhone, Android e computador) + PDFs
 tests/rodar.sh           recria banco local, sobe o servidor e roda tudo
 ```
@@ -65,6 +70,16 @@ envios_email (registro de cada envio de relatório: data, destinatário, resulta
 - `ordens_servico`: novo estado do serviço **Cancelada** e estado de pagamento independente: `pagamento_status` (**pendente**/**recebido**) + `recebido_em`; `cancelada_em`. Como o SQLite não altera restrições CHECK, a tabela é recriada copiando todas as linhas (mesmos ids, números, totais e snapshots); `os_itens` é copiada e recriada junto, para nenhuma chave estrangeira ficar inválida. **Testado com dados reais da etapa 1: mesmas contagens, mesmos totais e verificação de chaves estrangeiras sem erros.** Todas as OS existentes ficam com pagamento *pendente*.
 - `clientes.email` (opcional) e tabela `envios_email`.
 - Índices novos para relatório por data de finalização e por situação de pagamento.
+
+### Etapa 3 — alterações no banco (`0003_financeiro_despesas.sql`, aditiva)
+
+- **`movimentos`** — livro de movimentações do cliente, **imutável**: `recebimento` (dinheiro aplicado em OS), `adiantamento` (dinheiro que vira crédito), `uso_credito` (aplica crédito em OS — **não é dinheiro novo**) e `estorno` (anula um lançamento anterior). `estorna_id` é UNIQUE (um lançamento só pode ser estornado uma vez) e `chave` é UNIQUE (o mesmo envio — duplo toque, rede instável — nunca é gravado duas vezes).
+- **`alocacoes`** — quanto de cada recebimento/uso de crédito foi aplicado em cada OS (um pagamento pode quitar várias OS, e uma OS pode ter vários pagamentos).
+- **`ordens_servico.pago_centavos`** — cache do total pago, recalculado na mesma transação de cada movimentação. Saldo = total − pago; situação: **Pendente** (nada pago), **Parcialmente pago**, **Pago** (saldo zero). O estado do serviço (em andamento/finalizada/cancelada) continua independente.
+- **`despesa_categorias`** (6 iniciais) e **`despesas`** (exclusão lógica; alterações e exclusões no histórico).
+- **Conversão:** cada OS marcada como recebida na etapa 2 virou um recebimento integral com a data registrada. **Testado com `tests/migracao.sh`:** banco com dados reais das etapas 1 e 2 → contagens, totais e situação de todas as OS iguais antes e depois; 4 OS recebidas → 4 movimentos e 4 alocações somando exatamente o mesmo valor; nenhuma violação de chave estrangeira.
+
+**Como a consistência é garantida:** cada movimentação é um único lote transacional do D1. As regras (valor não pode passar do saldo da OS; crédito usado não pode passar do disponível; adiantamento já utilizado não pode ser estornado) são verificadas **dentro** da transação, com o valor atual do banco: se alguma falhar, o lote inteiro é desfeito e nada fica pela metade. Foi testado com dois aparelhos tentando usar o mesmo crédito ao mesmo tempo: um passa, o outro é recusado.
 
 ## 3. Funcionalidades implementadas
 
@@ -134,9 +149,20 @@ envios_email (registro de cada envio de relatório: data, destinatário, resulta
 - **PDF do relatório:** oficina e contato, cliente, período, tabela das OS (veículo, placa, valores, pagamento), totais de peças, mão de obra, geral, recebido e pendente. Gerado no navegador, sem imagens.
 - **E-mail pelo backend (Resend):** confirma o destinatário (precisa ser o e-mail cadastrado do cliente), gera o PDF, o Worker envia com o PDF anexado, assunto e texto pedidos. "Enviado" só aparece quando o provedor devolve a aceitação (id da mensagem). Cada tentativa fica registrada (data, destinatário, período, OS, resultado, erro). Sem e-mail cadastrado, o sistema pede o cadastro. Limite de 50 envios/dia no sistema para proteger a cota gratuita.
 
+**Recebimentos, créditos e despesas (etapa 3)**
+- **Recebimentos** (tela inicial): um formulário único com cliente, valor, data (hoje, alterável), forma (dinheiro, PIX, transferência, cartão, outro), observação e destinação:
+  - *Pagamento de OS*: lista as OS finalizadas com saldo; o valor é **distribuído automaticamente** da mais antiga para a mais nova, ou à mão em cada OS. Mostra saldo antes/depois. Pagamento parcial é só informar um valor menor. Se sobrar, pode guardar a sobra como crédito do cliente.
+  - *Adiantamento*: dinheiro sem OS, vira crédito do cliente.
+  - *Usar crédito*: abate OS com o crédito (sem pedir forma de pagamento — não é dinheiro novo). Pode usar só parte do crédito.
+- **Cliente:** card *Financeiro* com pendente de pagamento, crédito disponível, adiantamentos recebidos e utilizados, OS com saldo e OS em andamento; área **Movimentações** em ordem cronológica (datas, valores, formas, OS relacionadas, estornos).
+- **OS finalizada:** valor, pago, saldo, situação, pagamentos desta OS e botões *Registrar pagamento* e *Usar crédito do cliente*.
+- **Estorno:** qualquer lançamento pode ser estornado com motivo; o original continua no histórico, marcado como estornado; o saldo/crédito volta e faz-se um novo lançamento correto. Estornar um recebimento que gerou sobra estorna o crédito junto. Não é possível estornar um adiantamento já usado (estorna-se antes o uso).
+- **Despesas** (tela inicial): registro rápido (descrição com sugestões, valor, data, categoria; forma e observação recolhidas como opcionais), categorias iniciais + "Nova categoria…" na própria lista, totais de hoje/semana/mês, filtros de período e categoria, total por categoria, edição e exclusão com confirmação e histórico, **PDF do relatório de despesas**.
+- **Relatórios e cobranças** agora separa: *serviços executados* (OS finalizadas e valor), *recebimentos no período* (total efetivamente recebido, vinculados a OS, adiantamentos, créditos utilizados — estes últimos informados à parte, sem somar como dinheiro), *valores pendentes* (total devido, OS pendentes/parciais, créditos disponíveis por cliente), *despesas* (total e por categoria) e o **resultado operacional simplificado** (entradas de dinheiro − despesas), com aviso explícito de que **não é lucro contábil**.
+
 ## 4. Resultado dos testes
 
-`tests/rodar.sh` roda os 43 testes da API, os 22 testes da etapa 2 e o teste de interface. **Resultado: 43 de 43 e 22 de 22 testes passaram, e o teste de interface terminou sem nenhum erro de JavaScript.**
+`tests/rodar.sh` roda os 43 testes da API, os 22 da etapa 2, os 18 da etapa 3 e o teste de interface. **Resultado: 43/43, 22/22 e 18/18 testes passaram, e o teste de interface terminou sem nenhum erro de JavaScript.** `tests/migracao.sh` confere a migração 0003 sobre dados existentes (aprovada).
 
 | Área | O que foi testado |
 |---|---|
@@ -147,6 +173,7 @@ envios_email (registro de cada envio de relatório: data, destinatário, resulta
 | OS | conversão sem duplicar, conversão de rascunho, abertura direta, horas (2 h + 0,5 h × R$ 100 = R$ 250), três OS simultâneas, sair e retomar, novo apontamento preservando o anterior, conflito entre dois aparelhos sem lançamento duplicado, editar e remover com histórico, finalização com snapshot e Pix, bloqueios, reabertura só pelo admin, pesquisa |
 | Interface | fluxo completo no iPhone (390 px), Android (360 px) e computador (1366 px): login → orçamento com veículo novo no meio → item do catálogo → mão de obra por hora → emitir → PDF → converter → lançar horas → sair e voltar → finalizar com resumo → Pix → WhatsApp → alerta de duplicidade |
 | Etapa 2 | finalizar sem receber; OS em andamento não recebe; recebimento individual (data, sem futura, sem duplicar) e desfazer; admin não reabre OS recebida; cancelamento com motivo (fora dos relatórios); relatório por semana, 30 dias, período personalizado e período vazio/invertido; mensal de todos os clientes agrupado com totais por cliente e geral; em andamento separado e não somado; pendente de todas as datas; recebimento conjunto (recusa outro cliente/já recebida/em andamento sem alterar nada; sucesso com 3 OS); itens e snapshots preservados; e-mail: validação do endereço, cliente sem e-mail, destinatário diferente, OS de outro cliente/fora do período, anexo que não é PDF, envio aceito (conferido no provedor falso: destinatário, assunto, texto, chave e anexo `%PDF-`), falha do provedor registrada; interface: fechamento, desmarcar OS, PDF, e-mail, recebimento conjunto, aviso de cadastro de e-mail |
+| Etapa 3 | (1) pagamento integral; (2) parcial R$ 800 → 300 → saldo 500 → 500 → quitada, com os dois lançamentos no histórico; (3) R$ 700 distribuídos em três OS de R$ 1.000 → saldo R$ 300; (4) adiantamento de R$ 1.000 sem OS → crédito R$ 1.000; (5) R$ 600 de crédito numa OS de R$ 600 → restam R$ 400; (6) R$ 1.000 de crédito numa OS de R$ 1.200 → R$ 200 pendentes; (7) envio repetido com a mesma chave grava uma vez só, crédito esgotado é recusado, e dois aparelhos ao mesmo tempo: um passa, o outro é recusado; (8) uso de crédito não entra como recebimento; (9) despesas de seis categorias com totais de hoje, 7 dias, 30 dias, personalizado e por categoria; edição/exclusão com histórico; (10) relatórios existentes continuam fechando (pago + pendente = total, por cliente e geral; resultado = entradas − despesas); (11) dados anteriores preservados. Também: validações (OS de outro cliente, OS em andamento, data futura, forma ausente, centavos não inteiros, OS repetida, sobra sem autorização), estornos (motivo obrigatório, não estorna duas vezes, estorno não se estorna, bloqueio de adiantamento já usado, estorno de sobra), atalhos da etapa 2. Interface: pagamento distribuído, adiantamento, uso de crédito, estorno, pagamento a partir da OS, despesas e relatório ampliado |
 | Pix | CRC conferido com o exemplo oficial do BCB (`1D3D`). O QR do PDF foi lido por um decodificador (OpenCV) e devolveu exatamente o Copia e Cola gerado |
 
 > Os testes rodaram no Chrome com tela de iPhone e de Android. Ainda falta conferir em um iPhone e um Android **físicos**, principalmente o compartilhamento de arquivo com o WhatsApp, antes de entregar.
@@ -162,6 +189,8 @@ Medido nos arquivos baixados pelo teste de interface:
 | Orçamento grande (60 itens + observação longa) | 3 | **11,0 KB** |
 | Relatório geral (2 clientes, 6 OS) | 1 | **5,9 KB** |
 | Fechamento de um cliente (4 OS) | 1 | **5,3 KB** |
+| Relatório geral com 8 clientes e 20 OS | 2 | **10,6 KB** |
+| Relatório de despesas (6 despesas) | 1 | **5,2 KB** |
 
 Os PDFs não têm imagens (`pdfimages` não lista nenhuma), usam texto selecionável, fonte padrão Helvetica e compressão ligada. O QR Code é desenhado com retângulos vetoriais. Os PDFs são gerados só quando pedidos e nunca são armazenados no banco nem no R2.
 
@@ -177,7 +206,7 @@ Um dia movimentado na oficina (estimativa): 8 OS e 5 orçamentos, ~10 lançament
 
 | Item | Estimativa por dia | % do limite gratuito |
 |---|---|---|
-| Linhas gravadas (cada lançamento de OS grava ~6 linhas, incluindo índices e totais) | ~1.000 | ~1% |
+| Linhas gravadas (cada lançamento de OS grava ~6 linhas; cada recebimento ~10, com alocações, cache e histórico; cada despesa ~3) | ~1.500 | ~1,5% |
 | Linhas lidas (listas paginadas de 30 com índices; pesquisa textual varre clientes e veículos) | ~150 mil com 2 mil clientes | ~3% |
 | Armazenamento (~3 KB por documento com itens e snapshot; ~2.500 documentos/ano) | ~8 MB/ano | ~1,6% de 500 MB/ano |
 
@@ -253,6 +282,8 @@ npx wrangler d1 execute sistema-mecanica-restaurado --remote --file=backups/ofic
 - **Next.js + OpenNext não foi usado** (aprovado): Worker com TypeScript e interface sem framework deixam o projeto menor, mais rápido e com menos manutenção. Tailwind foi substituído por um CSS próprio pequeno.
 - **"QR Code Pix dinâmico":** o Pix dinâmico de verdade depende de um banco ou PSP via API (com custo). O sistema gera o **QR estático com valor fixo** e marca de uso único, que é o que dá para gerar localmente e de graça. O cliente paga normalmente pelo app do banco, e o valor já vem preenchido.
 - **Sem confirmação automática de pagamento**, como pedido: o mecânico confere o recebimento no banco.
+- **Recebimentos do período** contam pela **data do pagamento**; os serviços executados, pela **data de finalização** da OS — são coisas diferentes e aparecem separadas. Um estorno feito depois retira o lançamento estornado também dos períodos anteriores (o relatório mostra sempre a situação atual).
+- **Etapa 2 → 3:** "Marcar como recebida" virou *Registrar pagamento* (aceita valor parcial) e "Desfazer recebimento" virou *Estornar* (preserva o histórico). As rotas antigas continuam funcionando.
 - **Relatório por e-mail:** o destinatário precisa ser o e-mail **cadastrado** do cliente (se mudou, atualiza-se o cadastro antes) — evita enviar dados de um cliente para endereço errado.
 - **Logo:** seguindo o pedido, a interface e os PDFs não têm logo. A logo da oficina foi usada só como **ícone do app** instalado no celular.
 

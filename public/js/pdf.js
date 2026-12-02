@@ -276,12 +276,13 @@ export async function gerarRelatorioPDF(r) {
     headStyles: { fillColor: AZUL, textColor: 255, fontStyle: 'bold' },
     bodyStyles: { lineWidth: { bottom: 0.2 } },
     footStyles: { fillColor: [242, 245, 249], textColor: 20, fontStyle: 'bold' },
-    columnStyles: { 0: { cellWidth: 13 }, 1: { cellWidth: 23 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 19 }, 4: { halign: 'right', cellWidth: 21 }, 5: { halign: 'right', cellWidth: 24 }, 6: { halign: 'right', cellWidth: 23 }, 7: { halign: 'center', cellWidth: 21 } },
+    columnStyles: { 0: { cellWidth: 13 }, 1: { cellWidth: 23 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 19 }, 4: { halign: 'right', cellWidth: 21 }, 5: { halign: 'right', cellWidth: 24 }, 6: { halign: 'right', cellWidth: 23 }, 7: { halign: 'right', cellWidth: 21 } },
     rowPageBreak: 'avoid',
     showHead: 'everyPage',
-    didParseCell: (c) => { if (c.section !== 'body') c.cell.styles.halign = ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'center'][c.column.index]; },
+    didParseCell: (c) => { if (c.section !== 'body') c.cell.styles.halign = ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'right'][c.column.index]; },
   };
-  const cab = [['OS', 'Finalização', 'Veículo', 'Placa', 'Peças', 'Mão de obra', 'Total', 'Pagamento']];
+  const saldoTxt = (o) => { const sd = Math.max(0, o.total - (o.pago_centavos || 0)); return sd === 0 ? 'Pago' : moeda(sd); };
+  const cab = [['OS', 'Finalização', 'Veículo', 'Placa', 'Peças', 'Mão de obra', 'Total', 'Saldo']];
   for (const g of r.grupos) {
     if (!r.cliente) {
       if (y > 262) { pdf.addPage(); y = 20; }
@@ -293,15 +294,15 @@ export async function gerarRelatorioPDF(r) {
       body: g.ordens.map((o) => [
         num4(o.numero), dataBR(o.finalizada_em), o.modelo, formatarPlaca(o.placa),
         moeda(o.total_pecas), moeda(o.total_mao_obra), moeda(o.total),
-        o.pagamento_status === 'recebido' ? 'Recebido' : 'Pendente',
+        saldoTxt(o),
       ]),
-      foot: [[{ content: `${g.ordens.length} OS`, colSpan: 4 }, moeda(g.resumo.total_pecas), moeda(g.resumo.total_mao_obra), moeda(g.resumo.total), '']],
+      foot: [[{ content: `${g.ordens.length} OS`, colSpan: 4 }, moeda(g.resumo.total_pecas), moeda(g.resumo.total_mao_obra), moeda(g.resumo.total), moeda(g.resumo.pendente)]],
       showFoot: 'lastPage',
     });
     y = pdf.lastAutoTable.finalY + 2;
     if (!r.cliente) {
       pdf.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(...CINZA)
-        .text(`Recebido ${moeda(g.resumo.recebido)}  ·  Pendente ${moeda(g.resumo.pendente)}`, R, y + 3, { align: 'right' });
+        .text(`Já pago ${moeda(g.resumo.recebido)}  ·  Pendente ${moeda(g.resumo.pendente)}`, R, y + 3, { align: 'right' });
       y += 8;
     }
   }
@@ -320,7 +321,7 @@ export async function gerarRelatorioPDF(r) {
   pdf.setFont('helvetica', 'bold').setFontSize(12).setTextColor(20).text('TOTAL GERAL', xR, y + 27);
   pdf.setTextColor(...AZUL).setFontSize(14).text(moeda(r.resumo.total), R, y + 27, { align: 'right' });
   pdf.setFont('helvetica', 'normal').setFontSize(10);
-  linhaTot('Total recebido', moeda(r.resumo.recebido), y + 34, [21, 128, 61]);
+  linhaTot('Total já pago', moeda(r.resumo.recebido), y + 34, [21, 128, 61]);
   pdf.setFont('helvetica', 'bold');
   linhaTot('Total pendente', moeda(r.resumo.pendente), y + 40, [161, 92, 7]);
 
@@ -332,4 +333,63 @@ export async function gerarRelatorioPDF(r) {
   }
   const base = r.cliente ? String(r.cliente.nome).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : 'todos-clientes';
   return { blob: pdf.output('blob'), nome: `Relatorio-${base}-${r.periodo.de}_a_${r.periodo.ate}.pdf` };
+}
+
+/** Relatório de despesas da oficina no período (por categoria + relação detalhada). */
+export async function gerarDespesasPDF(r) {
+  const jsPDF = await bibliotecas();
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+  pdf.setProperties({ title: '', creator: 'BRAWIX', author: r.oficina.nome });
+  const L = 16, R = 194;
+  const of = r.oficina;
+  const dataISO = (s) => s.split('-').reverse().join('/');
+  const FORMAS = { dinheiro: 'Dinheiro', pix: 'PIX', transferencia: 'Transferência', cartao: 'Cartão', outro: 'Outro' };
+  let y = 22;
+  pdf.setFont('helvetica', 'bold').setFontSize(20).setTextColor(...AZUL).text('RELATÓRIO DE DESPESAS', L, y);
+  y += 10;
+  pdf.setFontSize(13).setTextColor(20).text(of.nome, L, y);
+  pdf.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...CINZA)
+    .text(`Emitido em ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`, R, y, { align: 'right' });
+  for (const c of [of.responsavel, of.endereco, of.telefone ? formatarTelefone(of.telefone) : null].filter(Boolean)) { y += 5; pdf.text(String(c), L, y); }
+  y += 5; pdf.setDrawColor(...AZUL).setLineWidth(0.6).line(L, y, R, y);
+  y += 8;
+  pdf.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...CINZA).text('Período:', L, y);
+  pdf.setTextColor(20).text(`${dataISO(r.periodo.de)} a ${dataISO(r.periodo.ate)}`, L + 18, y);
+  pdf.setTextColor(...CINZA).text('Categoria:', L + 90, y);
+  pdf.setTextColor(20).text(r.categoria || 'Todas', L + 110, y);
+  y += 6;
+  const base = {
+    theme: 'plain', margin: { left: L, right: 210 - R, top: 18, bottom: 18 },
+    styles: { font: 'helvetica', fontSize: 9, cellPadding: { top: 2, bottom: 2, left: 2, right: 2 }, textColor: 20, overflow: 'linebreak', lineColor: LINHA },
+    headStyles: { fillColor: AZUL, textColor: 255, fontStyle: 'bold' }, bodyStyles: { lineWidth: { bottom: 0.2 } },
+    footStyles: { fillColor: [242, 245, 249], textColor: 20, fontStyle: 'bold' }, rowPageBreak: 'avoid', showHead: 'everyPage',
+  };
+  pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...AZUL).text('POR CATEGORIA', L, y + 4);
+  pdf.autoTable({
+    ...base, startY: y + 6,
+    head: [['Categoria', 'Quantidade', 'Total']],
+    body: r.por_categoria.map((c) => [c.categoria, String(c.quantidade), moeda(c.total)]),
+    foot: [['Total do período', String(r.itens.length), moeda(r.total)]],
+    columnStyles: { 0: { cellWidth: 'auto' }, 1: { halign: 'right', cellWidth: 28 }, 2: { halign: 'right', cellWidth: 34 } },
+    didParseCell: (c) => { if (c.section !== 'body') c.cell.styles.halign = ['left', 'right', 'right'][c.column.index]; },
+  });
+  y = pdf.lastAutoTable.finalY + 8;
+  pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...AZUL).text('RELAÇÃO DETALHADA', L, y + 4);
+  pdf.autoTable({
+    ...base, startY: y + 6,
+    head: [['Data', 'Descrição', 'Categoria', 'Forma', 'Valor']],
+    body: [...r.itens].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.id - b.id))
+      .map((d) => [dataISO(d.data), d.descricao + (d.observacao ? `\n${d.observacao}` : ''), d.categoria, d.forma ? FORMAS[d.forma] : '—', moeda(d.valor_centavos)]),
+    foot: [[{ content: 'Total', colSpan: 4 }, moeda(r.total)]],
+    columnStyles: { 0: { cellWidth: 21 }, 1: { cellWidth: 'auto' }, 2: { cellWidth: 42 }, 3: { cellWidth: 24 }, 4: { halign: 'right', cellWidth: 26 } },
+    didParseCell: (c) => { if (c.section !== 'body') c.cell.styles.halign = c.column.index === 4 ? 'right' : 'left'; },
+  });
+  const paginas = pdf.getNumberOfPages();
+  for (let p = 1; p <= paginas; p++) {
+    pdf.setPage(p);
+    pdf.setFont('helvetica', 'normal').setFontSize(8).setTextColor(...CINZA);
+    pdf.text('Controle interno de despesas da oficina — não é documento contábil.', L, 287);
+    if (paginas > 1) pdf.text(`página ${p} de ${paginas}`, R, 287, { align: 'right' });
+  }
+  return { blob: pdf.output('blob'), nome: `Despesas-${r.periodo.de}_a_${r.periodo.ate}.pdf` };
 }

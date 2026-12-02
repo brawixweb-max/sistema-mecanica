@@ -223,3 +223,22 @@ input[readonly] { background: #f5f7fa; }
 @media (min-width: 760px) {
   main { padding-top: 22px; }
 }
+
+/* etapa 3: financeiro e despesas */
+.selo.parcial { background: var(--azul-claro); color: var(--azul); }
+.selo.pago { background: var(--verde-claro); color: var(--verde); }
+.alternar.tres button { font-size: .9rem; padding: 10px 6px; line-height: 1.15; }
+.valor-os { width: 112px; min-height: 42px; padding: 8px 10px; text-align: right; }
+.valor-os:disabled { background: #f1f4f8; }
+.lista.mov li.estornado .p b, .lista li.estornado .d { text-decoration: line-through; color: var(--cinza); }
+.txt-estorno { color: var(--vermelho) !important; font-weight: 600; }
+.valor-entrada { color: var(--verde); }
+.valor-credito { color: var(--azul); }
+.valor-negativo { color: var(--vermelho); }
+.resumo-grade.tres { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.resumo-grade.tres > div { padding: 10px 8px; }
+.resumo-grade.tres b { font-size: .98rem; white-space: nowrap; }
+@media (max-width: 380px) { .resumo-grade.tres b { font-size: .88rem; } }
+.mais-det { cursor: pointer; color: var(--azul); font-weight: 600; padding: 6px 0; }
+details { margin-bottom: 12px; }
+.totais .muted span { color: var(--cinza); }

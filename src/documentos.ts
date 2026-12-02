@@ -1,5 +1,6 @@
 import { Ctx, Env, HttpError, conflito, corpo, id, inteiro, json, paginacao, periodo, randomToken, registrar, texto } from './http';
 import { lerConfig, oficinaDe, pixDe } from './cadastros';
+import { PAGO_OS, financeiroOS, forma as lerForma, novaChave, registrarMovimento, recalcularOS, hojeBR, valorCentavos } from './financeiro';
 import { calcularItem, normalizarPlaca, textoBusca, totalizar, LIMITES, type ItemCalc } from '../public/js/comum.js';
 
 type Item = ItemCalc;
@@ -256,7 +257,7 @@ export async function listarOS(c: Ctx) {
   w.push(...per.w, ...busca.w); p.push(...per.p, ...busca.p);
   const ordem = st === 'aberta' ? 'o.atualizado_em DESC, o.id DESC' : 'o.id DESC';
   const r = await c.env.DB.prepare(
-    `SELECT o.id, o.numero, o.status, o.pagamento_status, o.recebido_em, o.total, o.criado_em, o.atualizado_em, o.finalizada_em,
+    `SELECT o.id, o.numero, o.status, o.pagamento_status, o.recebido_em, o.total, o.pago_centavos, o.criado_em, o.atualizado_em, o.finalizada_em,
        c.nome AS cliente, c.telefone, v.modelo, v.placa
      FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
      ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY ${ordem} LIMIT ? OFFSET ?`,
@@ -279,7 +280,8 @@ export async function verOS(c: Ctx) {
     o.snapshot ? Promise.resolve(JSON.parse(o.snapshot)) : dadosAoVivo(c.env, o.cliente_id, o.veiculo_id),
   ]);
   delete o.trava;
-  return json({ ...o, snapshot: undefined, dados, itens: itens.results, orcamento: orc });
+  const financeiro = o.status === 'finalizada' ? await financeiroOS(c.env, o as never) : null;
+  return json({ ...o, snapshot: undefined, dados, itens: itens.results, orcamento: orc, financeiro });
 }
 
 export async function criarOS(c: Ctx) {
@@ -424,7 +426,7 @@ export async function reabrirOS(c: Ctx) {
   const motivo = texto(b.motivo, 500, true, 'Motivo');
   const o = await carregarOS(c.env, oid);
   if (o.status !== 'finalizada') throw new HttpError(400, 'A OS não está finalizada');
-  if (o.pagamento_status === 'recebido') throw new HttpError(400, 'Esta OS já está marcada como recebida. Desfaça o recebimento antes de reabrir.');
+  if (o.pago_centavos > 0) throw new HttpError(400, 'Esta OS já tem pagamentos registrados. Estorne os recebimentos antes de reabrir.');
   const itens = await c.env.DB.prepare(`SELECT ${COLS_ITEM} FROM os_itens WHERE os_id = ? AND removido_em IS NULL`).bind(oid).all();
   await c.env.DB.batch([
     registrar(c.env, 'os', oid, 'reaberta_admin', c.user.id, {
@@ -437,12 +439,8 @@ export async function reabrirOS(c: Ctx) {
   return json({ ok: true });
 }
 
-// ===================================================================
-// PAGAMENTO (independente do estado do serviço)
-// ===================================================================
-/** Data do recebimento: AAAA-MM-DD (horário de Brasília). Padrão: hoje. Não aceita data futura. */
 function dataRecebimento(v: unknown): string {
-  const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const hoje = hojeBR();
   if (v === undefined || v === null || v === '') return hoje;
   const s = String(v);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + 'T12:00:00Z'))) throw new HttpError(400, 'Data do recebimento inválida');
@@ -451,71 +449,76 @@ function dataRecebimento(v: unknown): string {
   return s;
 }
 
+// ===================================================================
+// PAGAMENTO (independente do estado do serviço) — atalhos da etapa 2,
+// agora gravados como movimentações (ver financeiro.ts)
+// ===================================================================
+/** Recebimento de UMA OS: valor informado (parcial) ou o saldo inteiro. */
 export async function registrarRecebimento(c: Ctx) {
   const oid = id(c.params.id);
   const b = await corpo(c.req);
-  const data = dataRecebimento(b.data);
   const o = await carregarOS(c.env, oid);
   if (o.status !== 'finalizada') throw new HttpError(400, 'Só é possível registrar recebimento de OS finalizada');
-  if (o.pagamento_status === 'recebido') throw new HttpError(400, 'Esta OS já está marcada como recebida');
-  const res = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE ordens_servico SET pagamento_status = 'recebido', recebido_em = ?, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
-       WHERE id = ? AND status = 'finalizada' AND pagamento_status = 'pendente'`,
-    ).bind(data, oid),
-    registrar(c.env, 'os', oid, 'pagamento_recebido', c.user.id, { data, total: o.total }),
-  ]);
-  if (!res[0].meta.changes) throw conflito();
-  return json({ ok: true });
+  const pago = (await c.env.DB.prepare(`SELECT ${PAGO_OS('?')} AS p`).bind(oid).first<{ p: number }>())!.p;
+  const saldo = o.total - pago;
+  if (saldo <= 0) throw new HttpError(400, 'Esta OS já está paga');
+  const valor = b.valor === undefined || b.valor === null || b.valor === '' ? saldo : valorCentavos(b.valor);
+  const r = await registrarMovimento(c.env, c.user, {
+    cliente_id: o.cliente_id, tipo: 'recebimento', valor, data: dataRecebimento(b.data),
+    forma: lerForma(b.forma ?? 'outro', true), descricao: texto(b.descricao, 300),
+    alocacoes: [{ os_id: oid, valor }], sobra_credito: false, chave: typeof b.chave === 'string' && b.chave.length >= 16 ? b.chave : novaChave(),
+  });
+  return json({ ok: true, ...r });
 }
 
+/** Desfaz (estorna) os recebimentos desta OS — só os que pertencem exclusivamente a ela. */
 export async function desfazerRecebimento(c: Ctx) {
   const oid = id(c.params.id);
   const o = await carregarOS(c.env, oid);
-  if (o.pagamento_status !== 'recebido') throw new HttpError(400, 'Esta OS não está marcada como recebida');
+  const movs = (await c.env.DB.prepare(
+    `SELECT m.id, m.tipo, m.valor_centavos, m.cliente_id, (SELECT COUNT(*) FROM alocacoes a2 WHERE a2.movimento_id = m.id) AS qtd
+     FROM alocacoes a JOIN movimentos m ON m.id = a.movimento_id
+     WHERE a.os_id = ? AND NOT EXISTS (SELECT 1 FROM movimentos e WHERE e.estorna_id = m.id)`,
+  ).bind(oid).all<{ id: number; tipo: string; valor_centavos: number; cliente_id: number; qtd: number }>()).results;
+  if (!movs.length) throw new HttpError(400, 'Esta OS não tem recebimentos registrados');
+  if (movs.some((m) => m.qtd > 1)) throw new HttpError(400, 'Um dos recebimentos desta OS também pagou outras OS. Estorne pela área Movimentações do cliente.');
+  if (await c.env.DB.prepare(`SELECT 1 FROM movimentos WHERE origem_id IN (${movs.map(() => '?').join(',')})`).bind(...movs.map((m) => m.id)).first()) {
+    throw new HttpError(400, 'Um recebimento desta OS gerou crédito para o cliente. Estorne pela área Movimentações do cliente.');
+  }
   await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE ordens_servico SET pagamento_status = 'pendente', recebido_em = NULL, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
-       WHERE id = ? AND pagamento_status = 'recebido'`,
-    ).bind(oid),
-    registrar(c.env, 'os', oid, 'recebimento_desfeito', c.user.id, { data_anterior: o.recebido_em, total: o.total }),
+    ...movs.map((m) => c.env.DB.prepare(
+      `INSERT INTO movimentos (cliente_id, tipo, valor_centavos, data, descricao, estorna_id, chave, usuario_id) VALUES (?, 'estorno', ?, ?, ?, ?, ?, ?)`,
+    ).bind(m.cliente_id, m.valor_centavos, hojeBR(), 'Recebimento desfeito na OS', m.id, `estorno-${m.id}-${novaChave().slice(0, 12)}`, c.user.id)),
+    ...recalcularOS(c.env, [oid]),
+    registrar(c.env, 'os', oid, 'recebimento_desfeito', c.user.id, { movimentos: movs.map((m) => m.id), total: o.total }),
   ]);
   return json({ ok: true });
 }
 
-/** Recebimento conjunto: várias OS finalizadas e pendentes do MESMO cliente. Tudo ou nada. */
+/** Recebimento conjunto: quita o saldo de várias OS do mesmo cliente em uma única movimentação. */
 export async function recebimentoConjunto(c: Ctx) {
-  const b = await corpo<{ cliente_id: number; os_ids: number[]; data?: string }>(c.req);
+  const b = await corpo<{ cliente_id: number; os_ids: number[]; data?: string; forma?: string; chave?: string }>(c.req);
   const clienteId = id(b.cliente_id, 'Cliente');
   const ids = [...new Set((Array.isArray(b.os_ids) ? b.os_ids : []).map((x) => id(x, 'OS')))];
   if (!ids.length) throw new HttpError(400, 'Selecione pelo menos uma OS');
-  if (ids.length > 500) throw new HttpError(400, 'Selecione no máximo 500 OS por vez');
-  const data = dataRecebimento(b.data);
-  const marc = ids.map(() => '?').join(',');
+  if (ids.length > 200) throw new HttpError(400, 'Selecione no máximo 200 OS por vez');
   const r = await c.env.DB.prepare(
-    `SELECT id, numero, cliente_id, status, pagamento_status, total FROM ordens_servico WHERE id IN (${marc})`,
-  ).bind(...ids).all<{ id: number; numero: number; cliente_id: number; status: string; pagamento_status: string; total: number }>();
-  const achadas = r.results;
-  if (achadas.length !== ids.length) throw new HttpError(400, 'Alguma OS selecionada não existe');
-  const invalidas = achadas.filter((o) => o.cliente_id !== clienteId || o.status !== 'finalizada' || o.pagamento_status !== 'pendente');
+    `SELECT id, numero, cliente_id, status, total, ${PAGO_OS('ordens_servico.id')} AS pago FROM ordens_servico WHERE id IN (${ids.map(() => '?').join(',')})`,
+  ).bind(...ids).all<{ id: number; numero: number; cliente_id: number; status: string; total: number; pago: number }>();
+  if (r.results.length !== ids.length) throw new HttpError(400, 'Alguma OS selecionada não existe');
+  const invalidas = r.results.filter((o) => o.cliente_id !== clienteId || o.status !== 'finalizada' || o.total - o.pago <= 0);
   if (invalidas.length) {
-    throw new HttpError(400, `Estas OS não podem ser recebidas (outro cliente, não finalizada ou já recebida): ${invalidas.map((o) => '#' + o.numero).join(', ')}`);
+    throw new HttpError(400, `Estas OS não podem ser recebidas (outro cliente, não finalizada ou já paga): ${invalidas.map((o) => '#' + o.numero).join(', ')}`);
   }
-  const total = achadas.reduce((s, o) => s + o.total, 0);
-  // um único UPDATE com todas as condições: ou todas mudam, ou o lote é desfeito
-  const res = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE ordens_servico SET pagamento_status = 'recebido', recebido_em = ?, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
-       WHERE id IN (${marc}) AND cliente_id = ? AND status = 'finalizada' AND pagamento_status = 'pendente'
-         AND (SELECT COUNT(*) FROM ordens_servico WHERE id IN (${marc}) AND cliente_id = ? AND status = 'finalizada' AND pagamento_status = 'pendente') = ?`,
-    ).bind(data, ...ids, clienteId, ...ids, clienteId, ids.length),
-    registrar(c.env, 'cliente', clienteId, 'recebimento_conjunto', c.user.id, { data, os: achadas.map((o) => o.numero), total }),
-  ]);
-  if (res[0].meta.changes !== ids.length) {
-    // corrida rara (outro aparelho recebeu uma delas ao mesmo tempo): nada foi alterado
-    throw new HttpError(409, 'Algumas OS foram alteradas em outro aparelho. Recarregue e confira.', { codigo: 'conflito' });
-  }
-  return json({ ok: true, quantidade: ids.length, total });
+  const alocacoes = r.results.map((o) => ({ os_id: o.id, valor: o.total - o.pago }));
+  const total = alocacoes.reduce((s, a) => s + a.valor, 0);
+  const mv = await registrarMovimento(c.env, c.user, {
+    cliente_id: clienteId, tipo: 'recebimento', valor: total, data: dataRecebimento(b.data),
+    forma: lerForma(b.forma ?? 'outro', true), descricao: 'Recebimento conjunto', alocacoes, sobra_credito: false,
+    chave: typeof b.chave === 'string' && b.chave.length >= 16 ? b.chave : novaChave(),
+  });
+  await registrar(c.env, 'cliente', clienteId, 'recebimento_conjunto', c.user.id, { os: r.results.map((o) => o.numero), total, movimento: mv.id }).run();
+  return json({ ok: true, quantidade: ids.length, total, movimento_id: mv.id });
 }
 
 /** Cancela OS em andamento (serviço não será realizado). Fica no histórico, fora dos relatórios. */

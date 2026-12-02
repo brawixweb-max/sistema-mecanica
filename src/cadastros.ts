@@ -92,7 +92,7 @@ export async function inicio(c: Ctx) {
   const [cfg, abertas, pend] = await Promise.all([
     c.env.DB.prepare(`SELECT valor FROM config WHERE chave = 'oficina_nome'`).first<{ valor: string }>(),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ordens_servico WHERE status = 'aberta'`).first<{ n: number }>(),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS total FROM ordens_servico WHERE status = 'finalizada' AND pagamento_status = 'pendente'`)
+    c.env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total - pago_centavos), 0) AS total FROM ordens_servico WHERE status = 'finalizada' AND total > pago_centavos`)
       .first<{ n: number; total: number }>(),
   ]);
   return json({
@@ -177,7 +177,7 @@ export async function verCliente(c: Ctx) {
        WHERE o.cliente_id = ? ORDER BY o.id DESC LIMIT 20`,
     ).bind(cid).all(),
     c.env.DB.prepare(
-      `SELECT o.id, o.numero, o.status, o.pagamento_status, o.total, o.criado_em, o.finalizada_em, v.modelo, v.placa FROM ordens_servico o JOIN veiculos v ON v.id = o.veiculo_id
+      `SELECT o.id, o.numero, o.status, o.pagamento_status, o.pago_centavos, o.total, o.criado_em, o.finalizada_em, v.modelo, v.placa FROM ordens_servico o JOIN veiculos v ON v.id = o.veiculo_id
        WHERE o.cliente_id = ? ORDER BY o.id DESC LIMIT 20`,
     ).bind(cid).all(),
   ]);
@@ -237,7 +237,7 @@ export async function verVeiculo(c: Ctx) {
   if (!v) throw new HttpError(404, 'Veículo não encontrado');
   const [orc, os] = await Promise.all([
     c.env.DB.prepare(`SELECT id, numero, status, total, criado_em FROM orcamentos WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
-    c.env.DB.prepare(`SELECT id, numero, status, pagamento_status, total, criado_em, finalizada_em FROM ordens_servico WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
+    c.env.DB.prepare(`SELECT id, numero, status, pagamento_status, pago_centavos, total, criado_em, finalizada_em FROM ordens_servico WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
   ]);
   return json({ ...v, orcamentos: orc.results, ordens: os.results });
 }

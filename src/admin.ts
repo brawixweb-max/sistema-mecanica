@@ -88,7 +88,7 @@ export async function historico(c: Ctx) {
 
 /** Números simples para acompanhar o consumo do banco. */
 export async function estatisticas(c: Ctx) {
-  const tabelas = ['clientes', 'veiculos', 'catalogo', 'orcamentos', 'orcamento_itens', 'ordens_servico', 'os_itens', 'historico', 'sessoes', 'envios_email'];
+  const tabelas = ['clientes', 'veiculos', 'catalogo', 'orcamentos', 'orcamento_itens', 'ordens_servico', 'os_itens', 'historico', 'sessoes', 'envios_email', 'movimentos', 'alocacoes', 'despesas'];
   const r = await c.env.DB.batch(tabelas.map((t) => c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
   const out: Record<string, number> = {};
   tabelas.forEach((t, i) => (out[t] = (r[i].results[0] as { n: number }).n));

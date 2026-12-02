@@ -2,6 +2,8 @@
 // Somente leitura sobre as OS existentes: nada aqui altera, apaga ou duplica ordens de serviço.
 import { Ctx, Env, EMAIL_RE, HttpError, corpo, id, json, texto } from './http';
 import { lerConfig, oficinaDe } from './cadastros';
+import { creditosDisponiveis, situacaoFinanceira, totaisMovimentos } from './financeiro';
+import { totaisDespesas } from './despesas';
 
 const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_OS = 1000;
@@ -20,13 +22,16 @@ type Linha = {
   id: number; numero: number; cliente_id: number; cliente: string; email: string | null; telefone: string;
   modelo: string; placa: string; total_pecas: number; total_mao_obra: number; total: number;
   pagamento_status: 'pendente' | 'recebido'; recebido_em: string | null; finalizada_em: string;
+  pago_centavos: number; saldo: number; situacao: string;
 };
 
-function resumo(ordens: { total_pecas: number; total_mao_obra: number; total: number; pagamento_status: string }[]) {
+/** recebido/pendente = pagamentos e créditos APLICADOS nestas OS (saldo de cada OS), não o dinheiro do período. */
+function resumo(ordens: { total_pecas: number; total_mao_obra: number; total: number; pago_centavos: number }[]) {
   const r = { quantidade: 0, total_pecas: 0, total_mao_obra: 0, total: 0, recebido: 0, pendente: 0 };
   for (const o of ordens) {
+    const pago = Math.min(o.pago_centavos, o.total);
     r.quantidade++; r.total_pecas += o.total_pecas; r.total_mao_obra += o.total_mao_obra; r.total += o.total;
-    if (o.pagamento_status === 'recebido') r.recebido += o.total; else r.pendente += o.total;
+    r.recebido += pago; r.pendente += o.total - pago;
   }
   return r;
 }
@@ -41,12 +46,12 @@ async function buscarFinalizadas(env: Env, clienteId: number | null, de: string,
     `SELECT o.id, o.numero, o.cliente_id, c.nome AS cliente, c.email, c.telefone,
        COALESCE(json_extract(o.snapshot, '$.veiculo.modelo'), v.modelo) AS modelo,
        COALESCE(json_extract(o.snapshot, '$.veiculo.placa'), v.placa) AS placa,
-       o.total_pecas, o.total_mao_obra, o.total, o.pagamento_status, o.recebido_em, o.finalizada_em
+       o.total_pecas, o.total_mao_obra, o.total, o.pagamento_status, o.recebido_em, o.finalizada_em, o.pago_centavos
      FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
      WHERE ${w.join(' AND ')}
      ORDER BY c.nome_busca, o.finalizada_em, o.numero LIMIT ${MAX_OS + 1}`,
   ).bind(...p).all<Linha>();
-  return r.results;
+  return r.results.map((o) => ({ ...o, saldo: Math.max(0, o.total - o.pago_centavos), situacao: situacaoFinanceira(o.total, o.pago_centavos) }));
 }
 
 function agrupar(linhas: Linha[]) {
@@ -75,7 +80,7 @@ export async function relatorio(c: Ctx) {
   const wA = [`o.status = 'aberta'`];
   const pA: unknown[] = [];
   if (clienteId) { wA.push('o.cliente_id = ?'); pA.push(clienteId); }
-  const [andamento, pendGeral, cfg] = await Promise.all([
+  const [andamento, pendGeral, cfg, receb, creditos, pendLista, desp] = await Promise.all([
     c.env.DB.prepare(
       `SELECT o.id, o.numero, o.total, o.criado_em, c.nome AS cliente, v.modelo, v.placa
        FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
@@ -83,10 +88,20 @@ export async function relatorio(c: Ctx) {
     ).bind(...pA).all(),
     // tudo que está finalizado e não pago, de qualquer data (para saber quanto ainda há a receber)
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS quantidade, COALESCE(SUM(total), 0) AS total FROM ordens_servico
-       WHERE status = 'finalizada' AND pagamento_status = 'pendente' ${clienteId ? 'AND cliente_id = ?' : ''}`,
+      `SELECT COUNT(*) AS quantidade, COALESCE(SUM(total - pago_centavos), 0) AS total FROM ordens_servico
+       WHERE status = 'finalizada' AND total > pago_centavos ${clienteId ? 'AND cliente_id = ?' : ''}`,
     ).bind(...(clienteId ? [clienteId] : [])).first(),
     lerConfig(c.env),
+    totaisMovimentos(c.env, de, ate, clienteId),
+    creditosDisponiveis(c.env, clienteId),
+    // relação de OS com pagamento pendente ou parcial (todas as datas)
+    c.env.DB.prepare(
+      `SELECT o.id, o.numero, o.total, o.pago_centavos, o.total - o.pago_centavos AS saldo, o.finalizada_em, c.nome AS cliente, v.modelo, v.placa
+       FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
+       WHERE o.status = 'finalizada' AND o.total > o.pago_centavos ${clienteId ? 'AND o.cliente_id = ?' : ''}
+       ORDER BY o.finalizada_em LIMIT 200`,
+    ).bind(...(clienteId ? [clienteId] : [])).all(),
+    clienteId ? Promise.resolve(null) : totaisDespesas(c.env, de, ate),
   ]);
   return json({
     periodo: { de, ate },
@@ -97,6 +112,13 @@ export async function relatorio(c: Ctx) {
     truncado,
     em_andamento: { quantidade: andamento.results.length, total_parcial: andamento.results.reduce((s, o) => s + (o.total as number), 0), ordens: andamento.results },
     pendente_todas_as_datas: pendGeral,
+    // dinheiro que entrou no período (pela data do recebimento). Uso de crédito NÃO é dinheiro novo.
+    recebimentos: receb,
+    pendentes: { ordens: pendLista.results.map((o) => ({ ...o, situacao: situacaoFinanceira(o.total as number, o.pago_centavos as number) })) },
+    creditos,
+    despesas: desp,
+    // resultado operacional simplificado = entradas de dinheiro − despesas (NÃO é lucro contábil)
+    resultado_operacional: desp ? receb.total_recebido - desp.total : null,
     email_configurado: !!(c.env.RESEND_API_KEY && c.env.EMAIL_REMETENTE),
   });
 }

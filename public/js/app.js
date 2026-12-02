@@ -12,7 +12,17 @@ const data = (s) => (s ? utc(s).toLocaleDateString('pt-BR', { timeZone: 'America
 const dataHora = (s) => (s ? utc(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
 const STATUS = { rascunho: 'Rascunho', emitido: 'Emitido', cancelado: 'Cancelado', aberta: 'Em andamento', finalizada: 'Finalizada', cancelada: 'Cancelada' };
 const PAG = { pendente: 'A receber', recebido: 'Recebido' };
-const seloPag = (d) => (d.status === 'finalizada' && d.pagamento_status ? `<span class="selo ${d.pagamento_status}">${PAG[d.pagamento_status]}</span>` : '');
+const SIT = { pendente: 'Pendente', parcial: 'Parcialmente pago', pago: 'Pago' };
+const FORMAS = { dinheiro: 'Dinheiro', pix: 'PIX', transferencia: 'Transferência', cartao: 'Cartão', outro: 'Outro' };
+const TIPOS_MOV = { recebimento: 'Recebimento', adiantamento: 'Adiantamento', uso_credito: 'Uso de crédito', estorno: 'Estorno' };
+/** situação financeira a partir do total e do que já foi pago */
+const sitFin = (d) => {
+  const pago = d.pago_centavos ?? (d.pagamento_status === 'recebido' ? d.total : 0);
+  return pago <= 0 && d.total > 0 ? 'pendente' : pago < d.total ? 'parcial' : 'pago';
+};
+const seloSit = (sit) => `<span class="selo ${sit}">${SIT[sit]}</span>`;
+const seloPag = (d) => (d.status === 'finalizada' ? seloSit(sitFin(d)) : '');
+const novaChave = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''));
 const dataLocal = (s) => (s ? s.split('-').reverse().join('/') : ''); // AAAA-MM-DD → DD/MM/AAAA
 const qtdTxt = (m) => escalaParaTexto(m, 1000);
 const horasTxt = (c) => escalaParaTexto(c, 100) + ' h';
@@ -32,6 +42,8 @@ const I = {
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
   zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
   rel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  dinheiro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>',
+  despesa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>',
   mais: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
 };
@@ -195,6 +207,8 @@ async function telaInicio() {
           <small class="${r.os_abertas ? 'aberto' : ''}">${r.os_abertas ? `${r.os_abertas} em aberto` : 'Nenhuma em aberto'}</small></span></a>
         <a class="opcao" href="#/clientes"><span class="ic">${I.cli}</span><span><b>Clientes e veículos</b><small>Cadastro e histórico</small></span></a>
         <a class="opcao" href="#/catalogo"><span class="ic">${I.pecas}</span><span><b>Peças e serviços</b><small>Itens usados com frequência</small></span></a>
+        <a class="opcao" href="#/recebimentos"><span class="ic">${I.dinheiro}</span><span><b>Recebimentos</b><small>Pagamentos, parciais e adiantamentos</small></span></a>
+        <a class="opcao" href="#/despesas"><span class="ic">${I.despesa}</span><span><b>Despesas</b><small>Gastos da oficina</small></span></a>
         <a class="opcao" href="#/relatorios"><span class="ic">${I.rel}</span><span><b>Relatórios e cobranças</b>
           <small class="${r.a_receber?.quantidade ? 'aberto' : ''}">${r.a_receber?.quantidade ? `${moeda(r.a_receber.total)} a receber` : 'Nada pendente de recebimento'}</small></span></a>
       </nav>
@@ -334,7 +348,7 @@ function listaDocs(lista, tipo) {
 }
 
 async function telaCliente(id) {
-  const c = await api(`/clientes/${id}`);
+  const [c, f] = await Promise.all([api(`/clientes/${id}`), api(`/clientes/${id}/financeiro`)]);
   const tel = c.telefone;
   const m = tela(c.nome, `
     <div class="card">
@@ -344,6 +358,7 @@ async function telaCliente(id) {
       <dt>E-mail</dt><dd>${c.email ? esc(c.email) : '<span class="muted">não cadastrado</span>'}</dd></dl>
       <a class="btn bloco" style="margin-top:12px" href="#/relatorios?cliente=${c.id}">${I.rel} Relatório e cobranças deste cliente</a>
     </div>
+    ${htmlFinanceiroCliente(c, f)}
     <div class="card">
       <h2>Veículos <button class="btn peq azul" id="addv">${I.mais} Veículo</button></h2>
       ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li>
@@ -354,7 +369,9 @@ async function telaCliente(id) {
         </div></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
-    <div class="card" id="hist">${listaDocs(c.orcamentos, 'orc')}</div>`, '#/clientes');
+    <div class="card" id="hist">${listaDocs(c.orcamentos, 'orc')}</div>
+    ${htmlMovimentos(f.movimentos)}`, '#/clientes');
+  ligarEstornos(m, () => telaCliente(id));
   m.querySelector('#ed').onclick = async () => { if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); telaCliente(id); } };
   m.querySelector('#addv').onclick = async () => { if (await modalVeiculo(c.id)) { toast('Veículo salvo', 'ok'); telaCliente(id); } };
   m.querySelectorAll('[data-os]').forEach((b) => (b.onclick = () => abrirNovaOS(c.id, Number(b.dataset.os))));
@@ -809,17 +826,18 @@ async function telaListaOS(params) {
 
 const hojeBR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()); // AAAA-MM-DD
 
-/** Pergunta a data do recebimento (padrão: hoje). Resolve AAAA-MM-DD ou null. */
+/** Pergunta data (padrão: hoje) e forma do recebimento. Resolve {data, forma} ou null. */
 function pedirDataRecebimento(descricao, total) {
   return new Promise((resolve) => {
     let res = null;
     modal(`<h3>Registrar recebimento</h3><div class="resumo" style="margin-bottom:12px">${descricao}<br>Valor: <b>${moeda(total)}</b></div>
-      <form id="fm"><div class="campo"><label>Data do recebimento</label><input type="date" name="data" required max="${hojeBR()}" value="${hojeBR()}"></div>
+      <form id="fm"><div class="grade2"><div class="campo"><label>Data do recebimento</label><input type="date" name="data" required max="${hojeBR()}" value="${hojeBR()}"></div>
+      <div class="campo"><label>Forma de pagamento</label><select name="forma" required><option value="">Selecione…</option>${Object.entries(FORMAS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></div></div>
       <p class="ajuda" style="margin-top:-6px">Confirme somente depois de conferir o pagamento.</p>
       <div class="botoes"><button type="button" class="btn" data-fechar>Voltar</button><button class="btn verde">Confirmar recebimento</button></div></form>`,
     (m, fechar, fundo) => {
       fundo.addEventListener('fechado', () => resolve(res));
-      m.querySelector('#fm').onsubmit = (e) => { e.preventDefault(); res = e.target.data.value; fechar(); };
+      m.querySelector('#fm').onsubmit = (e) => { e.preventDefault(); res = { data: e.target.data.value, forma: e.target.forma.value }; fechar(); };
     });
   });
 }
@@ -845,11 +863,7 @@ async function telaOS(id) {
       <div style="margin-top:12px">${htmlTotais(o)}</div></div>
     <div class="card"><h2>Observações ${aberta ? `<button class="btn peq" id="obs">${I.edit} Editar</button>` : ''}</h2>
       <p style="white-space:pre-wrap;margin:0" class="${o.observacoes ? '' : 'muted'}">${o.observacoes ? esc(o.observacoes) : 'Nenhuma observação.'}</p></div>
-    ${o.status === 'finalizada' ? `<div class="card"><h2>Pagamento <span class="selo ${o.pagamento_status}">${PAG[o.pagamento_status]}</span></h2>
-      ${o.pagamento_status === 'recebido'
-        ? `<p style="margin:0 0 12px">Recebido em <b>${dataLocal(o.recebido_em)}</b> — ${moeda(o.total)}</p><button class="btn bloco" id="desf">Desfazer recebimento</button>`
-        : `<p style="margin:0 0 12px">Serviço finalizado. Valor a receber: <b>${moeda(o.total)}</b></p><button class="btn verde bloco" id="receber">${I.ok} Marcar como recebida</button>`}
-    </div>` : ''}
+    ${o.status === 'finalizada' && o.financeiro ? htmlPagamentoOS(o) : ''}
     ${o.status === 'cancelada' ? '<div class="aviso amarelo">OS cancelada: não entra nos relatórios nem nas cobranças.</div>' : ''}
     <div id="pixBox"></div>
     <div class="botoes">
@@ -857,7 +871,7 @@ async function telaOS(id) {
       ${o.status !== 'cancelada' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>` : ''}
       ${aberta && !o.itens.length ? '<button class="btn perigo inteiro" id="exc">Excluir OS vazia</button>' : ''}
       ${aberta && o.itens.length ? '<button class="btn perigo inteiro" id="canc">Cancelar OS</button>' : ''}
-      ${o.status === 'finalizada' && o.pagamento_status === 'pendente' && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
+      ${o.status === 'finalizada' && !o.pago_centavos && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
       <a class="btn inteiro" href="#/os">Ver outras OS em aberto</a>
       <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
     </div>`, '#/os');
@@ -916,15 +930,7 @@ async function telaOS(id) {
   }
   m.querySelector('#zap')?.addEventListener('click', () => compartilhar('os', o));
   m.querySelector('#pdf')?.addEventListener('click', () => compartilhar('os', o, true));
-  m.querySelector('#receber')?.addEventListener('click', async () => {
-    const data = await pedirDataRecebimento(`OS #${num4(o.numero)} — ${esc(cli.nome)}`, o.total);
-    if (!data) return;
-    try { await api(`/os/${id}/recebimento`, { method: 'POST', body: { data } }); toast('Recebimento registrado', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
-  });
-  m.querySelector('#desf')?.addEventListener('click', async () => {
-    if (!(await confirmar('Desfazer o recebimento?', 'A OS volta a aparecer como "a receber". A alteração fica registrada no histórico.', 'Desfazer', 'perigo'))) return;
-    try { await api(`/os/${id}/desfazer-recebimento`, { method: 'POST', body: {} }); toast('Recebimento desfeito', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
-  });
+  ligarEstornos(m, recarregar);
   m.querySelector('#canc')?.addEventListener('click', () => modal(`<h3>Cancelar esta OS?</h3>
     <p class="muted">Use quando o serviço não for realizado. A OS fica no histórico como cancelada e não entra nos relatórios.</p>
     <form id="fm"><div class="campo"><label>Motivo *</label><textarea name="motivo" required maxlength="500" placeholder="Ex.: cliente desistiu do serviço"></textarea></div>
@@ -1084,6 +1090,456 @@ async function telaAdmin() {
 }
 
 
+// ---------- financeiro: recebimentos, créditos e movimentações ----------
+function htmlFinanceiroCliente(c, f) {
+  const cr = f.credito;
+  const podeUsar = cr.disponivel > 0 && f.a_receber.length;
+  const linhaOS = (o, aberta) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b>
+    <span>${esc(formatarPlaca(o.placa))} · ${aberta ? 'aberta em ' + data(o.criado_em) : 'finalizada em ' + data(o.finalizada_em)}</span>
+    ${aberta ? '' : `<span>Total ${moeda(o.total)} · pago ${moeda(o.pago_centavos)}</span>`}</div>
+    <div class="d">${aberta ? `<span class="muted" style="font-size:.78rem;font-weight:500">parcial</span><br>${moeda(o.total)}<div><span class="selo aberta">Em andamento</span></div>`
+      : `<span class="muted" style="font-size:.78rem;font-weight:500">saldo</span><br>${moeda(o.saldo)}<div>${seloSit(o.pago_centavos > 0 ? 'parcial' : 'pendente')}</div>`}</div></a></li>`;
+  return `<div class="card"><h2>Financeiro</h2>
+    <div class="resumo-grade">
+      <div class="amarelo"><span>Pendente de pagamento</span><b>${moeda(f.pendente.total)}</b></div>
+      <div class="verde"><span>Crédito disponível</span><b>${moeda(cr.disponivel)}</b></div>
+    </div>
+    <div class="totais" style="margin-top:8px"><div><span>Adiantamentos recebidos</span><span>${moeda(cr.recebido)}</span></div>
+      <div><span>Adiantamentos utilizados</span><span>${moeda(cr.utilizado)}</span></div></div>
+    <div class="botoes" style="margin-top:12px">
+      <a class="btn verde" href="#/recebimentos/novo?cliente=${c.id}&tipo=recebimento&volta=${encodeURIComponent('/clientes/' + c.id)}">${I.dinheiro} Registrar recebimento</a>
+      <a class="btn" href="#/recebimentos/novo?cliente=${c.id}&tipo=adiantamento&volta=${encodeURIComponent('/clientes/' + c.id)}">Registrar adiantamento</a>
+      ${podeUsar ? `<a class="btn azul inteiro" href="#/recebimentos/novo?cliente=${c.id}&tipo=uso_credito&volta=${encodeURIComponent('/clientes/' + c.id)}">Usar crédito em OS (${moeda(cr.disponivel)})</a>` : ''}
+    </div>
+    ${f.a_receber.length ? `<div class="grupo" style="margin-top:14px">OS finalizadas com saldo a receber</div><ul class="lista">${f.a_receber.map((o) => linhaOS(o, false)).join('')}</ul>` : ''}
+    ${f.em_andamento.length ? `<div class="grupo" style="margin-top:14px">OS em andamento</div><ul class="lista">${f.em_andamento.map((o) => linhaOS(o, true)).join('')}</ul>` : ''}
+  </div>`;
+}
+
+function descMov(mv) {
+  const os = (mv.alocacoes || []).map((a) => `<a href="#/os/${a.os_id}">OS #${num4(a.numero)}</a> ${moeda(a.valor)}`).join(' · ');
+  const partes = [mv.forma ? FORMAS[mv.forma] : null, mv.descricao ? esc(mv.descricao) : null].filter(Boolean).join(' · ');
+  return [partes, os].filter(Boolean).join('<br>');
+}
+
+/** Histórico cronológico de movimentações do cliente, com estorno. */
+function htmlMovimentos(lista) {
+  return `<div class="card"><h2>Movimentações <small class="muted">ordem cronológica</small></h2>
+    ${lista.length ? `<ul class="lista mov">${lista.map((mv) => {
+      const entrada = mv.tipo === 'recebimento' || mv.tipo === 'adiantamento';
+      return `<li class="${mv.estornado ? 'estornado' : ''}"><div class="linha" style="cursor:default"><div class="p">
+        <b>${dataLocal(mv.data)} · ${TIPOS_MOV[mv.tipo]}${mv.tipo === 'uso_credito' ? ' <span class="muted" style="font-weight:500">(não é dinheiro novo)</span>' : ''}</b>
+        <span>${descMov(mv)}</span>
+        ${mv.estornado ? `<span class="txt-estorno">Estornado em ${dataLocal(mv.estorno_data)}${mv.estorno_motivo ? ': ' + esc(mv.estorno_motivo) : ''}</span>` : ''}</div>
+        <div class="d"><span class="${mv.tipo === 'estorno' ? 'muted' : entrada ? 'valor-entrada' : 'valor-credito'}">${mv.tipo === 'estorno' ? '' : entrada ? '+ ' : ''}${moeda(mv.valor_centavos)}</span>
+        ${!mv.estornado && mv.tipo !== 'estorno' ? `<div><button class="btn peq discreto" data-estornar="${mv.id}" data-desc="${esc(TIPOS_MOV[mv.tipo] + ' de ' + moeda(mv.valor_centavos) + ' em ' + dataLocal(mv.data))}">Estornar</button></div>` : ''}
+        </div></div></li>`;
+    }).join('')}</ul>` : '<div class="vazio">Nenhuma movimentação ainda.</div>'}
+  </div>`;
+}
+
+function ligarEstornos(raiz, aoTerminar) {
+  raiz.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-estornar]');
+    if (!b) return;
+    modal(`<h3>Estornar movimentação?</h3><p>${b.dataset.desc}</p>
+      <p class="muted">O lançamento original continua no histórico, marcado como estornado. Se precisar, faça um novo lançamento com o valor correto.</p>
+      <form id="fm"><div class="campo"><label>Motivo do estorno *</label><textarea name="motivo" required maxlength="300" placeholder="Ex.: valor digitado errado"></textarea></div>
+      <div class="botoes"><button type="button" class="btn" data-fechar>Voltar</button><button class="btn perigo">Estornar</button></div></form>`,
+    (m, fechar) => {
+      m.querySelector('#fm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        try { await api(`/movimentos/${b.dataset.estornar}/estornar`, { method: 'POST', body: { motivo: ev.target.motivo.value } }); fechar(); toast('Movimentação estornada', 'ok'); aoTerminar(); }
+        catch (er) { fechar(); erroTela(er); }
+      };
+    });
+  });
+}
+
+function htmlPagamentoOS(o) {
+  const f = o.financeiro;
+  const volta = encodeURIComponent('/os/' + o.id);
+  return `<div class="card"><h2>Pagamento ${seloSit(f.situacao)}</h2>
+    <div class="totais"><div><span>Valor da OS</span><span>${moeda(o.total)}</span></div>
+      <div><span>Pago (recebimentos e créditos)</span><span>${moeda(f.pago)}</span></div>
+      <div class="g"><span>Saldo pendente</span><span>${moeda(f.saldo)}</span></div></div>
+    ${f.movimentos.length ? `<div class="grupo" style="margin-top:12px">Pagamentos desta OS</div><ul class="lista mov">${f.movimentos.map((mv) => `<li class="${mv.estornado ? 'estornado' : ''}">
+      <div class="linha" style="cursor:default"><div class="p"><b>${dataLocal(mv.data)} · ${TIPOS_MOV[mv.tipo]}</b>
+      <span>${[mv.forma ? FORMAS[mv.forma] : null, mv.descricao ? esc(mv.descricao) : null, mv.qtd_os > 1 ? `parte de ${moeda(mv.valor_movimento)} (${mv.qtd_os} OS)` : null].filter(Boolean).join(' · ')}</span>
+      ${mv.estornado ? '<span class="txt-estorno">Estornado</span>' : ''}</div>
+      <div class="d">${moeda(mv.valor_aplicado)}${!mv.estornado ? `<div><button class="btn peq discreto" data-estornar="${mv.id}" data-desc="${esc(TIPOS_MOV[mv.tipo] + ' de ' + moeda(mv.valor_movimento) + ' em ' + dataLocal(mv.data) + (mv.qtd_os > 1 ? ' — atenção: este lançamento também pagou outras OS, todas serão afetadas' : ''))}">Estornar</button></div>` : ''}</div></div></li>`).join('')}</ul>` : ''}
+    ${f.saldo > 0 ? `<div class="botoes" style="margin-top:12px">
+      <a class="btn verde inteiro" href="#/recebimentos/novo?cliente=${o.cliente_id}&tipo=recebimento&os=${o.id}&volta=${volta}">${I.dinheiro} Registrar pagamento</a>
+      ${f.credito_cliente > 0 ? `<a class="btn azul inteiro" href="#/recebimentos/novo?cliente=${o.cliente_id}&tipo=uso_credito&os=${o.id}&volta=${volta}">Usar crédito do cliente (${moeda(f.credito_cliente)} disponível)</a>` : ''}
+    </div>` : '<p class="muted" style="margin:10px 0 0">OS quitada.</p>'}
+  </div>`;
+}
+
+/** Formulário único: pagamento de OS (integral, parcial ou várias), adiantamento ou uso de crédito. */
+async function telaNovoMovimento(params) {
+  const volta = params.get('volta');
+  const st = { cliente: null, fin: null, tipo: params.get('tipo') || 'recebimento', chave: novaChave(), aloc: new Map(), manual: false };
+  const osInicial = Number(params.get('os')) || null;
+  const m = tela('Registrar recebimento', `
+    <form id="f" autocomplete="off">
+      <div class="card">
+        <div class="campo"><label>Cliente *</label><button type="button" class="escolha vazio-sel" id="selCli"><span>Toque para selecionar</span><span class="seta">›</span></button></div>
+        <div class="campo"><label>O que está registrando?</label>
+          <div class="alternar tres" id="tipos">
+            <button type="button" data-t="recebimento">Pagamento de OS</button>
+            <button type="button" data-t="adiantamento">Adiantamento</button>
+            <button type="button" data-t="uso_credito">Usar crédito</button>
+          </div><p class="ajuda" id="ajudaTipo"></p></div>
+        <div class="grade2">
+          <div class="campo"><label for="valor" id="lValor">Valor recebido (R$) *</label><input id="valor" inputmode="decimal" placeholder="0,00" required></div>
+          <div class="campo"><label for="data">Data</label><input id="data" type="date" max="${hojeBR()}" value="${hojeBR()}" required></div>
+        </div>
+        <div class="campo" id="cForma"><label for="forma">Forma de pagamento *</label><select id="forma">
+          <option value="">Selecione…</option>${Object.entries(FORMAS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></div>
+        <div class="campo" style="margin-bottom:0"><label for="desc">Observação (opcional)</label><input id="desc" maxlength="300" placeholder="Ex.: pagamento da semana"></div>
+      </div>
+      <div class="card" id="cOS"></div>
+      <div class="card" id="resumo"></div>
+      <button class="btn verde bloco" id="salvar">${I.ok} Registrar</button>
+    </form>`, volta ? '#' + volta : '#/recebimentos');
+  const g = (x) => m.querySelector(x);
+  const valor = () => paraCentavos(g('#valor').value) || 0;
+
+  const desenharTipo = () => {
+    m.querySelectorAll('[data-t]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.t === st.tipo);
+      if (b.dataset.t === 'uso_credito') b.hidden = !(st.fin && st.fin.credito.disponivel > 0);
+    });
+    g('#ajudaTipo').textContent = st.tipo === 'adiantamento'
+      ? 'Dinheiro recebido antes do serviço. Vira crédito do cliente para usar em OS futuras.'
+      : st.tipo === 'uso_credito' ? 'Abate o valor de OS usando o crédito que o cliente já pagou antes. Não é dinheiro novo.'
+        : 'Pagamento integral ou parcial de uma ou mais OS finalizadas.';
+    g('#lValor').textContent = st.tipo === 'uso_credito' ? 'Crédito a utilizar (R$) *' : 'Valor recebido (R$) *';
+    g('#cForma').hidden = st.tipo === 'uso_credito';
+    g('#salvar').innerHTML = `${I.ok} ${st.tipo === 'adiantamento' ? 'Registrar adiantamento' : st.tipo === 'uso_credito' ? 'Usar crédito' : 'Registrar recebimento'}`;
+  };
+
+  /** distribui o valor nas OS marcadas, da mais antiga para a mais nova */
+  const distribuir = () => {
+    if (!st.fin) return;
+    let resto = valor();
+    for (const o of st.fin.a_receber) {
+      if (!st.aloc.has(o.id)) continue;
+      const v = Math.min(resto, o.saldo);
+      st.aloc.set(o.id, v); resto -= v;
+    }
+  };
+
+  const desenharOS = () => {
+    const box = g('#cOS');
+    if (!st.cliente) { box.innerHTML = '<div class="vazio">Selecione o cliente.</div>'; return; }
+    if (st.tipo === 'adiantamento') {
+      box.innerHTML = `<h2>Crédito do cliente</h2><p style="margin:0">Crédito atual: <b>${moeda(st.fin.credito.disponivel)}</b>. Este adiantamento será somado ao crédito.</p>`;
+      return;
+    }
+    if (!st.fin.a_receber.length) {
+      box.innerHTML = `<h2>OS a receber</h2><div class="vazio">Este cliente não tem OS finalizadas com saldo. ${st.tipo === 'recebimento' ? 'Se o cliente está pagando antes do serviço, registre como <b>Adiantamento</b>.' : ''}</div>`;
+      return;
+    }
+    box.innerHTML = `<h2>OS a receber <button type="button" class="btn peq" id="auto">Distribuir automaticamente</button></h2>
+      ${st.tipo === 'uso_credito' ? `<p class="ajuda" style="margin-top:0">Crédito disponível: <b>${moeda(st.fin.credito.disponivel)}</b></p>` : ''}
+      <ul class="lista">${st.fin.a_receber.map((o) => `<li class="linha-rel">
+        <label class="marca"><input type="checkbox" data-os="${o.id}" ${st.aloc.has(o.id) ? 'checked' : ''}></label>
+        <div class="linha" style="cursor:default"><div class="p"><b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b>
+          <span>Total ${moeda(o.total)} · saldo <b>${moeda(o.saldo)}</b></span></div>
+          <div class="d"><input class="valor-os" data-v="${o.id}" inputmode="decimal" value="${st.aloc.has(o.id) ? centavosParaTexto(st.aloc.get(o.id)) : ''}" ${st.aloc.has(o.id) ? '' : 'disabled'} aria-label="Valor aplicado na OS ${o.numero}"></div></div></li>`).join('')}</ul>`;
+    box.querySelector('#auto').onclick = () => {
+      if (!st.aloc.size) st.fin.a_receber.forEach((o) => st.aloc.set(o.id, 0));
+      st.manual = false; distribuir(); desenharOS(); desenharResumo();
+    };
+  };
+
+  const somaAloc = () => [...st.aloc.values()].reduce((a, b) => a + (b || 0), 0);
+  const desenharResumo = () => {
+    const box = g('#resumo');
+    if (!st.cliente) { box.hidden = true; return; }
+    box.hidden = false;
+    const v = valor();
+    if (st.tipo === 'adiantamento') {
+      box.innerHTML = `<div class="totais"><div class="g"><span>Crédito após registrar</span><span>${moeda(st.fin.credito.disponivel + v)}</span></div></div>`;
+      return;
+    }
+    const soma = somaAloc();
+    const sobra = v - soma;
+    const saldoOS = st.fin.a_receber.filter((o) => st.aloc.has(o.id)).reduce((a, o) => a + o.saldo, 0);
+    box.innerHTML = `<div class="totais">
+      <div><span>Saldo das OS selecionadas</span><span>${moeda(saldoOS)}</span></div>
+      <div><span>${st.tipo === 'uso_credito' ? 'Crédito aplicado' : 'Valor aplicado nas OS'}</span><span>${moeda(soma)}</span></div>
+      <div class="g"><span>Saldo pendente depois</span><span>${moeda(Math.max(0, saldoOS - soma))}</span></div></div>
+      ${st.tipo === 'recebimento' && sobra > 0 ? `<label class="aviso verde" style="display:flex;gap:10px;align-items:center;margin:12px 0 0;cursor:pointer">
+        <input type="checkbox" id="sobra" checked style="width:22px;height:22px;min-height:0"> Guardar a sobra de <b>${moeda(sobra)}</b> como crédito do cliente</label>` : ''}
+      ${st.tipo === 'uso_credito' ? `<p class="ajuda">Crédito restante: <b>${moeda(st.fin.credito.disponivel - v)}</b></p>` : ''}
+      ${sobra < 0 ? '<div class="aviso amarelo" style="margin:12px 0 0">A soma aplicada nas OS é maior que o valor informado.</div>' : ''}`;
+  };
+
+  async function escolher(id) {
+    const [c, f] = await Promise.all([api(`/clientes/${id}`), api(`/clientes/${id}/financeiro`)]);
+    st.cliente = { id: c.id, nome: c.nome }; st.fin = f; st.aloc = new Map();
+    if (st.tipo === 'uso_credito' && f.credito.disponivel <= 0) st.tipo = 'recebimento';
+    g('#selCli').classList.remove('vazio-sel'); g('#selCli span').textContent = c.nome;
+    if (osInicial && f.a_receber.some((o) => o.id === osInicial)) {
+      st.aloc.set(osInicial, 0);
+      const o = f.a_receber.find((x) => x.id === osInicial);
+      const sug = st.tipo === 'uso_credito' ? Math.min(o.saldo, f.credito.disponivel) : o.saldo;
+      g('#valor').value = centavosParaTexto(sug);
+      distribuir();
+    } else if (st.tipo === 'uso_credito') {
+      // sugere usar o crédito até o total devido, da OS mais antiga para a mais nova
+      f.a_receber.forEach((o) => st.aloc.set(o.id, 0));
+      g('#valor').value = centavosParaTexto(Math.min(f.credito.disponivel, f.pendente.total));
+      distribuir();
+    }
+    desenharTipo(); desenharOS(); desenharResumo();
+  }
+
+  g('#selCli').onclick = async () => { const c = await escolherCliente(); if (c) escolher(c.id); };
+  m.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => {
+    st.tipo = b.dataset.t;
+    if (st.tipo === 'uso_credito' && st.fin) {
+      const v = valor();
+      if (!v || v > st.fin.credito.disponivel) g('#valor').value = centavosParaTexto(Math.min(st.fin.credito.disponivel, st.fin.pendente.total));
+      if (!st.aloc.size) st.fin.a_receber.forEach((o) => st.aloc.set(o.id, 0));
+      distribuir();
+    }
+    desenharTipo(); desenharOS(); desenharResumo();
+  }));
+  g('#valor').addEventListener('input', () => {
+    if (st.fin && st.tipo !== 'adiantamento') {
+      if (!st.aloc.size) st.fin.a_receber.forEach((o) => st.aloc.set(o.id, 0));
+      if (!st.manual) { distribuir(); desenharOS(); }
+    }
+    desenharResumo();
+  });
+  g('#cOS').addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-os]');
+    if (cb) {
+      const idOs = Number(cb.dataset.os);
+      if (cb.checked) st.aloc.set(idOs, 0); else st.aloc.delete(idOs);
+      if (!st.manual) distribuir();
+      desenharOS(); desenharResumo();
+    }
+  });
+  g('#cOS').addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-v]');
+    if (!inp) return;
+    st.manual = true;
+    st.aloc.set(Number(inp.dataset.v), paraCentavos(inp.value) || 0);
+    desenharResumo();
+  });
+
+  g('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!st.cliente) return toast('Selecione o cliente', 'erro');
+    const v = valor();
+    if (!v) return toast('Informe o valor', 'erro');
+    const forma = g('#forma').value;
+    if (st.tipo !== 'uso_credito' && !forma) return toast('Informe a forma de pagamento', 'erro');
+    const alocacoes = [...st.aloc.entries()].filter(([, val]) => val > 0).map(([os_id, val]) => ({ os_id, valor: val }));
+    if (st.tipo !== 'adiantamento') {
+      if (!alocacoes.length) return toast('Selecione as OS e o valor de cada uma', 'erro');
+      for (const a of alocacoes) {
+        const o = st.fin.a_receber.find((x) => x.id === a.os_id);
+        if (a.valor > o.saldo) return toast(`Valor maior que o saldo da OS #${num4(o.numero)}`, 'erro');
+      }
+      const soma = alocacoes.reduce((s2, a) => s2 + a.valor, 0);
+      if (soma > v) return toast('A soma aplicada nas OS é maior que o valor', 'erro');
+      if (st.tipo === 'uso_credito' && soma !== v) return toast('Distribua todo o crédito entre as OS', 'erro');
+      if (st.tipo === 'uso_credito' && v > st.fin.credito.disponivel) return toast('Crédito disponível insuficiente', 'erro');
+      if (st.tipo === 'recebimento' && soma < v && !g('#sobra')?.checked) return toast('Distribua todo o valor ou marque para guardar a sobra como crédito', 'erro');
+    }
+    const btn = g('#salvar'); btn.disabled = true;
+    try {
+      const r = await api('/movimentos', { method: 'POST', body: {
+        cliente_id: st.cliente.id, tipo: st.tipo, valor: v, data: g('#data').value, forma: st.tipo === 'uso_credito' ? null : forma,
+        descricao: g('#desc').value, alocacoes: st.tipo === 'adiantamento' ? [] : alocacoes, sobra_credito: !!g('#sobra')?.checked, chave: st.chave,
+      } });
+      toast(st.tipo === 'adiantamento' ? 'Adiantamento registrado' : st.tipo === 'uso_credito' ? 'Crédito aplicado' : `Recebimento registrado${r.sobra_credito ? ' (sobra guardada como crédito)' : ''}`, 'ok');
+      location.hash = volta ? '#' + volta : `#/clientes/${st.cliente.id}`;
+    } catch (er) {
+      btn.disabled = false; erroTela(er);
+      if (er.dados?.codigo === 'conflito') escolher(st.cliente.id);
+    }
+  };
+
+  desenharTipo();
+  if (params.get('cliente')) await escolher(Number(params.get('cliente')));
+  else { desenharOS(); desenharResumo(); }
+}
+
+async function telaRecebimentos() {
+  const m = tela('Recebimentos', `
+    <div class="botoes" style="margin-bottom:14px">
+      <a class="btn verde" href="#/recebimentos/novo?tipo=recebimento">${I.dinheiro} Pagamento de OS</a>
+      <a class="btn" href="#/recebimentos/novo?tipo=adiantamento">Adiantamento</a>
+    </div>
+    <p class="ajuda">Para usar o crédito de um cliente, abra o cliente ou a OS.</p>
+    <div class="card"><h2>Últimos lançamentos</h2><div id="res"></div></div>`);
+  const carregar = listaPaginada(m.querySelector('#res'), (p) => `/movimentos?pagina=${p}`,
+    (mv) => `<li class="${mv.estornado ? 'estornado' : ''}"><a class="linha" href="#/clientes/${mv.cliente_id}"><div class="p">
+      <b>${esc(mv.cliente)}</b><span>${dataLocal(mv.data)} · ${TIPOS_MOV[mv.tipo]}${mv.forma ? ' · ' + FORMAS[mv.forma] : ''}${(mv.alocacoes || []).length ? ' · ' + mv.alocacoes.map((a) => 'OS #' + num4(a.numero)).join(', ') : ''}</span>
+      ${mv.estornado ? '<span class="txt-estorno">Estornado</span>' : ''}</div>
+      <div class="d"><span class="${mv.tipo === 'recebimento' || mv.tipo === 'adiantamento' ? 'valor-entrada' : mv.tipo === 'uso_credito' ? 'valor-credito' : 'muted'}">${moeda(mv.valor_centavos)}</span></div></a></li>`,
+    'Nenhum lançamento ainda.');
+  await carregar(true);
+}
+
+// ---------- despesas ----------
+let cacheCategorias = null;
+async function categorias(forcar) { if (!cacheCategorias || forcar) cacheCategorias = await api('/despesas/categorias'); return cacheCategorias; }
+
+function opcoesCategoria(lista, sel) {
+  return lista.map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('') + '<option value="nova">+ Nova categoria…</option>';
+}
+async function tratarNovaCategoria(select, anterior) {
+  if (select.value !== 'nova') return;
+  const nome = await new Promise((resolve) => {
+    let res = null;
+    modal(`<h3>Nova categoria</h3><form id="fm"><div class="campo"><label>Nome *</label><input name="nome" required maxlength="40" placeholder="Ex.: Internet e telefone"></div>
+      <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Criar</button></div></form>`,
+    (mm, fechar, fundo) => { fundo.addEventListener('fechado', () => resolve(res)); mm.querySelector('#fm').onsubmit = (e) => { e.preventDefault(); res = e.target.nome.value; fechar(); }; });
+  });
+  if (!nome) { select.value = anterior || ''; return; }
+  try {
+    const r = await api('/despesas/categorias', { method: 'POST', body: { nome } });
+    const lista = await categorias(true);
+    select.innerHTML = opcoesCategoria(lista, r.id);
+    toast('Categoria criada', 'ok');
+  } catch (e) { erroTela(e); select.value = anterior || ''; }
+}
+
+function formDespesa(d, cats) {
+  return `<div class="campo"><label>Descrição *</label><input name="descricao" required maxlength="150" value="${esc(d.descricao)}" placeholder="Ex.: Gasolina" list="sugDesp"></div>
+    <datalist id="sugDesp"><option>Gasolina</option><option>Almoço</option><option>Compra de material</option><option>Estacionamento</option><option>Ferramentas</option></datalist>
+    <div class="grade2">
+      <div class="campo"><label>Valor (R$) *</label><input name="valor" inputmode="decimal" required placeholder="0,00" value="${d.valor_centavos ? centavosParaTexto(d.valor_centavos) : ''}"></div>
+      <div class="campo"><label>Data *</label><input name="data" type="date" required max="${hojeBR()}" value="${d.data || hojeBR()}"></div>
+    </div>
+    <div class="campo"><label>Categoria *</label><select name="categoria_id" required>${opcoesCategoria(cats, d.categoria_id)}</select></div>
+    <details ${d.forma || d.observacao ? 'open' : ''}><summary class="mais-det">Forma de pagamento e observação (opcional)</summary>
+      <div class="campo" style="margin-top:10px"><label>Forma de pagamento</label><select name="forma"><option value="">—</option>
+        ${Object.entries(FORMAS).map(([k, t]) => `<option value="${k}" ${d.forma === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="campo"><label>Observação</label><input name="observacao" maxlength="500" value="${esc(d.observacao)}"></div>
+    </details>`;
+}
+function lerFormDespesa(f) {
+  const d = form(f);
+  const valor = paraCentavos(d.valor);
+  if (!d.descricao.trim()) return { erro: 'Informe a descrição' };
+  if (!valor) return { erro: 'Informe o valor' };
+  if (!Number(d.categoria_id)) return { erro: 'Escolha a categoria' };
+  return { dados: { descricao: d.descricao, valor, data: d.data, categoria_id: Number(d.categoria_id), forma: d.forma || null, observacao: d.observacao || null } };
+}
+
+async function telaDespesas(params) {
+  const cats = await categorias();
+  const st = { periodo: params.get('periodo') || 'mes', de: params.get('de') || '', ate: params.get('ate') || '', cat: params.get('categoria') || '', dados: null };
+  const m = tela('Despesas', `
+    <form id="nova" class="card"><h2>Registrar despesa</h2>${formDespesa({ categoria_id: null }, cats)}
+      <button class="btn primario bloco">${I.ok} Salvar despesa</button></form>
+    <div class="card" id="ref"></div>
+    <div class="card">
+      <label>Período</label>
+      <div class="chips">${PERIODOS.map(([k, t]) => `<button type="button" class="chip" data-p="${k}">${t}</button>`).join('')}</div>
+      <div class="grade2" id="pers" style="margin-top:10px"><div class="campo"><label>De</label><input id="de" type="date"></div><div class="campo"><label>Até</label><input id="ate" type="date"></div></div>
+      <div class="campo" style="margin:10px 0 0"><label>Categoria</label><select id="fcat"><option value="">Todas as categorias</option>${cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></div>
+    </div>
+    <div id="res"></div>`);
+  const g = (x) => m.querySelector(x);
+  const fNova = g('#nova');
+  let catAnterior = '';
+  fNova.categoria_id.value = '';
+  fNova.categoria_id.insertAdjacentHTML('afterbegin', '<option value="" selected>Selecione…</option>');
+  fNova.categoria_id.addEventListener('focus', () => (catAnterior = fNova.categoria_id.value));
+  fNova.categoria_id.addEventListener('change', () => tratarNovaCategoria(fNova.categoria_id, catAnterior));
+  fNova.onsubmit = async (e) => {
+    e.preventDefault();
+    const r = lerFormDespesa(fNova);
+    if (r.erro) return toast(r.erro, 'erro');
+    const b = fNova.querySelector('button.primario'); b.disabled = true;
+    try {
+      await api('/despesas', { method: 'POST', body: r.dados });
+      toast('Despesa registrada', 'ok');
+      fNova.descricao.value = ''; fNova.valor.value = ''; fNova.observacao.value = ''; fNova.forma.value = '';
+      carregar();
+    } catch (er) { erroTela(er); } finally { b.disabled = false; }
+  };
+
+  const editar = (d) => modal(`<h3>Editar despesa</h3><form id="fm">${formDespesa(d, cacheCategorias)}
+      <div class="botoes"><button type="button" class="btn perigo" id="exc">Excluir</button><button class="btn primario">Salvar</button></div></form>`,
+  (mm, fechar) => {
+    const sel = mm.querySelector('[name=categoria_id]');
+    let ant = String(d.categoria_id);
+    sel.addEventListener('focus', () => (ant = sel.value));
+    sel.addEventListener('change', () => tratarNovaCategoria(sel, ant));
+    mm.querySelector('#fm').onsubmit = async (e) => {
+      e.preventDefault();
+      const r = lerFormDespesa(e.target);
+      if (r.erro) return toast(r.erro, 'erro');
+      try { await api(`/despesas/${d.id}`, { method: 'PUT', body: r.dados }); fechar(); toast('Despesa alterada', 'ok'); carregar(); } catch (er) { erroTela(er); }
+    };
+    mm.querySelector('#exc').onclick = async () => {
+      fechar();
+      if (!(await confirmar('Excluir esta despesa?', `${esc(d.descricao)} — ${moeda(d.valor_centavos)} em ${dataLocal(d.data)}<br><span class="muted">A exclusão fica registrada no histórico.</span>`, 'Excluir', 'perigo'))) return;
+      try { await api(`/despesas/${d.id}`, { method: 'DELETE' }); toast('Despesa excluída', 'ok'); carregar(); } catch (er) { erroTela(er); }
+    };
+  });
+
+  async function carregar() {
+    m.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b.dataset.p === st.periodo));
+    g('#pers').hidden = st.periodo !== 'personalizado';
+    if (st.periodo !== 'personalizado') [st.de, st.ate] = periodoDe(st.periodo);
+    g('#de').value = st.de; g('#ate').value = st.ate; g('#fcat').value = st.cat;
+    const q = new URLSearchParams({ periodo: st.periodo }); if (st.cat) q.set('categoria', st.cat);
+    if (st.periodo === 'personalizado') { q.set('de', st.de); q.set('ate', st.ate); }
+    history.replaceState(null, '', '#/despesas?' + q); rotaAnterior = location.hash;
+    if (!st.de || !st.ate || st.de > st.ate) return (g('#res').innerHTML = '<div class="card vazio">Verifique as datas do período.</div>');
+    const qs = new URLSearchParams({ de: st.de, ate: st.ate }); if (st.cat) qs.set('categoria_id', st.cat);
+    try { st.dados = await api('/despesas?' + qs); } catch (e) { g('#res').innerHTML = `<div class="card vazio">${esc(e.message)}</div>`; return; }
+    const d = st.dados;
+    g('#ref').innerHTML = `<div class="resumo-grade tres"><div><span>Hoje</span><b>${moeda(d.referencia.hoje)}</b></div>
+      <div><span>Esta semana</span><b>${moeda(d.referencia.semana)}</b></div><div><span>Este mês</span><b>${moeda(d.referencia.mes)}</b></div></div>`;
+    g('#res').innerHTML = `<div class="card"><h2>Total no período <small class="muted">${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</small></h2>
+        <div class="totais"><div class="g"><span>${d.quantidade} despesa${d.quantidade === 1 ? '' : 's'}</span><span>${moeda(d.total)}</span></div></div>
+        ${d.por_categoria.length ? `<div class="grupo" style="margin-top:12px">Por categoria</div><div class="totais">${d.por_categoria.map((c) => `<div><span>${esc(c.categoria)} (${c.quantidade})</span><span>${moeda(c.total)}</span></div>`).join('')}</div>` : ''}
+        ${d.quantidade ? `<button class="btn bloco" id="pdf" style="margin-top:12px">${I.pdf} Gerar PDF do relatório de despesas</button>` : ''}</div>
+      <div class="card"><h2>Despesas</h2>${d.itens.length ? `<ul class="lista">${d.itens.map((x) => `<li><button class="linha" data-d="${x.id}"><div class="p"><b>${esc(x.descricao)}</b>
+        <span>${dataLocal(x.data)} · ${esc(x.categoria)}${x.forma ? ' · ' + FORMAS[x.forma] : ''}</span></div><div class="d">${moeda(x.valor_centavos)}</div><span class="seta">›</span></button></li>`).join('')}</ul>
+        ${d.mais ? '<p class="ajuda">Mostrando as 50 mais recentes. O total e o PDF consideram todas.</p>' : ''}` : '<div class="vazio">Nenhuma despesa no período.</div>'}</div>`;
+    g('#res').querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => editar(d.itens.find((x) => x.id === Number(b.dataset.d)))));
+    g('#pdf')?.addEventListener('click', gerarPdf);
+  }
+
+  async function gerarPdf() {
+    toast('Gerando PDF…');
+    try {
+      const qs = new URLSearchParams({ de: st.de, ate: st.ate }); if (st.cat) qs.set('categoria_id', st.cat);
+      let itens = [], pagina = 1, r;
+      do { r = await api(`/despesas?${qs}&pagina=${pagina++}`); itens = itens.concat(r.itens); } while (r.mais && pagina <= 60);
+      const cfg = await config();
+      const { gerarDespesasPDF } = await import('./pdf.js');
+      const catNome = st.cat ? cacheCategorias.find((c) => String(c.id) === String(st.cat))?.nome : null;
+      const out = await gerarDespesasPDF({
+        oficina: { nome: cfg.oficina_nome || 'Oficina', responsavel: cfg.oficina_responsavel, endereco: cfg.oficina_endereco, telefone: cfg.oficina_telefone, documento: cfg.oficina_documento },
+        periodo: r.periodo, categoria: catNome, itens, total: r.total, por_categoria: r.por_categoria,
+      });
+      const url = URL.createObjectURL(out.blob);
+      const a = Object.assign(document.createElement('a'), { href: url, download: out.nome });
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast(`PDF gerado (${Math.round(out.blob.size / 1024)} KB)`, 'ok');
+    } catch (e) { toast(e.message || 'Falha ao gerar PDF', 'erro'); }
+  }
+
+  m.querySelectorAll('.chip').forEach((b) => (b.onclick = () => { st.periodo = b.dataset.p; if (st.periodo === 'personalizado' && (!st.de || !st.ate)) [st.de, st.ate] = periodoDe('mes'); carregar(); }));
+  ['#de', '#ate'].forEach((x) => g(x).addEventListener('change', () => { st.de = g('#de').value; st.ate = g('#ate').value; carregar(); }));
+  g('#fcat').addEventListener('change', () => { st.cat = g('#fcat').value; carregar(); });
+  await carregar();
+}
+
 // ---------- relatórios e cobranças ----------
 const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 function periodoDe(chave) {
@@ -1100,8 +1556,9 @@ const PERIODOS = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos
 function resumoDe(ordens) {
   const r = { quantidade: 0, total_pecas: 0, total_mao_obra: 0, total: 0, recebido: 0, pendente: 0 };
   for (const o of ordens) {
+    const pago = Math.min(o.pago_centavos || 0, o.total);
     r.quantidade++; r.total_pecas += o.total_pecas; r.total_mao_obra += o.total_mao_obra; r.total += o.total;
-    if (o.pagamento_status === 'recebido') r.recebido += o.total; else r.pendente += o.total;
+    r.recebido += pago; r.pendente += o.total - pago;
   }
   return r;
 }
@@ -1109,11 +1566,47 @@ function htmlResumo(r) {
   return `<div class="resumo-grade">
     <div><span>Ordens finalizadas</span><b>${r.quantidade}</b></div>
     <div><span>Total executado</span><b>${moeda(r.total)}</b></div>
-    <div class="verde"><span>Total recebido</span><b>${moeda(r.recebido)}</b></div>
-    <div class="amarelo"><span>Total pendente</span><b>${moeda(r.pendente)}</b></div>
+    <div class="verde"><span>Já pago destas OS</span><b>${moeda(r.recebido)}</b></div>
+    <div class="amarelo"><span>Pendente destas OS</span><b>${moeda(r.pendente)}</b></div>
   </div>
   <div class="totais" style="margin-top:8px"><div><span>Total das peças</span><span>${moeda(r.total_pecas)}</span></div>
   <div><span>Total da mão de obra</span><span>${moeda(r.total_mao_obra)}</span></div></div>`;
+}
+
+/** Recebimentos, pendências, créditos e despesas — separados dos serviços executados. */
+function htmlFinanceiroRelatorio(d, um) {
+  const rc = d.recebimentos, desp = d.despesas;
+  const pend = d.pendentes.ordens;
+  return `<div class="card"><h2>Recebimentos no período <small class="muted">pela data do pagamento</small></h2>
+      <div class="totais">
+        <div class="g"><span>Total efetivamente recebido</span><span>${moeda(rc.total_recebido)}</span></div>
+        <div><span>Recebimentos vinculados a OS</span><span>${moeda(rc.recebimentos_os)}</span></div>
+        <div><span>Adiantamentos recebidos</span><span>${moeda(rc.adiantamentos)}</span></div>
+        <div class="muted"><span>Créditos utilizados em OS <small>(já recebidos antes)</small></span><span>${moeda(rc.creditos_utilizados)}</span></div>
+      </div>
+      <p class="ajuda">Adiantamento é dinheiro recebido antes do serviço: não é faturamento de serviços executados.</p>
+    </div>
+    <div class="card"><h2>Valores pendentes <small class="muted">todas as datas</small></h2>
+      <div class="resumo-grade">
+        <div class="amarelo"><span>Total ainda devido</span><b>${moeda(d.pendente_todas_as_datas.total)}</b></div>
+        <div class="verde"><span>Créditos disponíveis${um ? '' : ' (clientes)'}</span><b>${moeda(d.creditos.total)}</b></div>
+      </div>
+      ${pend.length ? `<div class="grupo" style="margin-top:12px">OS com pagamento pendente ou parcial</div><ul class="lista">${pend.slice(0, 30).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p">
+        <b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b><span>${um ? '' : esc(o.cliente) + ' · '}finalizada ${data(o.finalizada_em)}${o.pago_centavos ? ' · pago ' + moeda(o.pago_centavos) : ''}</span></div>
+        <div class="d"><span class="muted" style="font-size:.78rem;font-weight:500">saldo</span><br>${moeda(o.saldo)}<div>${seloSit(o.situacao)}</div></div></a></li>`).join('')}</ul>
+        ${pend.length > 30 ? `<p class="ajuda">Mais ${pend.length - 30} OS pendentes.</p>` : ''}` : ''}
+      ${!um && d.creditos.clientes.length ? `<div class="grupo" style="margin-top:12px">Clientes com crédito</div><div class="totais">${d.creditos.clientes.map((c) => `<div><span><a href="#/clientes/${c.cliente_id}">${esc(c.nome)}</a></span><span>${moeda(c.credito)}</span></div>`).join('')}</div>` : ''}
+    </div>
+    ${desp ? `<div class="card"><h2>Despesas no período <a class="btn peq" href="#/despesas?periodo=personalizado&de=${d.periodo.de}&ate=${d.periodo.ate}">Ver ›</a></h2>
+      <div class="totais"><div class="g"><span>Total de despesas</span><span>${moeda(desp.total)}</span></div>
+      ${desp.por_categoria.map((c) => `<div><span>${esc(c.categoria)}</span><span>${moeda(c.total)}</span></div>`).join('')}</div>
+    </div>
+    <div class="card"><h2>Resultado operacional simplificado</h2>
+      <div class="totais"><div><span>Entradas de dinheiro (recebimentos + adiantamentos)</span><span>${moeda(rc.total_recebido)}</span></div>
+        <div><span>Despesas</span><span>− ${moeda(desp.total)}</span></div>
+        <div class="g"><span>Entradas − despesas</span><span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span></div></div>
+      <p class="ajuda">Resultado simplificado das movimentações do período. <b>Não é lucro contábil</b>: não considera impostos, custo de peças em estoque, valores a receber nem adiantamentos ainda não usados.</p>
+    </div>` : ''}`;
 }
 
 async function telaRelatorios(params) {
@@ -1181,8 +1674,9 @@ async function telaRelatorios(params) {
       ${um ? `<label class="marca"><input type="checkbox" data-sel="${o.id}" ${st.sel.has(o.id) ? 'checked' : ''} aria-label="Incluir OS ${o.numero}"></label>` : ''}
       <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${data(o.finalizada_em)}</b>
         <span>${esc(o.modelo)} — ${esc(formatarPlaca(o.placa))}</span>
-        <span>Peças ${moeda(o.total_pecas)} · Mão de obra ${moeda(o.total_mao_obra)}</span></div>
-        <div class="d">${moeda(o.total)}<div><span class="selo ${o.pagamento_status}">${PAG[o.pagamento_status]}${o.recebido_em ? ' ' + dataLocal(o.recebido_em).slice(0, 5) : ''}</span></div></div></a></li>`;
+        <span>Peças ${moeda(o.total_pecas)} · Mão de obra ${moeda(o.total_mao_obra)}</span>
+        ${o.situacao === 'parcial' ? `<span>Pago ${moeda(o.pago_centavos)} · <b>saldo ${moeda(o.saldo)}</b></span>` : ''}</div>
+        <div class="d">${moeda(o.total)}<div>${seloSit(o.situacao)}</div></div></a></li>`;
 
     const grupos = d.grupos.map((gr) => `<div class="card">
       <h2><span>${esc(gr.nome)}</span>${um ? '' : `<a class="btn peq" href="#/relatorios?cliente=${gr.cliente_id}&periodo=${st.periodo}${st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : ''}">Fechamento ›</a>`}</h2>
@@ -1193,7 +1687,7 @@ async function telaRelatorios(params) {
 
     const sel = um ? ordensSel() : [];
     const rs = resumoDe(sel);
-    const selPend = sel.filter((o) => o.pagamento_status === 'pendente');
+    const selPend = sel.filter((o) => o.saldo > 0);
     g('#res').innerHTML = `
       <div class="card"><h2>${um ? esc(st.cliente.nome) : 'Todos os clientes'} <small class="muted">${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</small></h2>
         <div class="grupo" style="margin-top:0">Serviços executados no período</div>
@@ -1201,13 +1695,15 @@ async function telaRelatorios(params) {
         ${d.pendente_todas_as_datas?.quantidade ? `<div class="aviso amarelo" style="margin:12px 0 0">Finalizados e não pagos (todas as datas): <b>${moeda(d.pendente_todas_as_datas.total)}</b> em ${d.pendente_todas_as_datas.quantidade} OS</div>` : ''}
         ${d.truncado ? '<div class="aviso amarelo" style="margin:12px 0 0">Muitas ordens no período: mostrando as primeiras 1.000. Reduza o período.</div>' : ''}
       </div>
+      ${htmlFinanceiroRelatorio(d, um)}
       ${d.grupos.length ? grupos : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>'}
       ${um && d.grupos.length ? `<div class="card barra-sel">
         <h2>Fechamento <small class="muted">${sel.length} de ${d.resumo.quantidade} selecionadas</small></h2>
         <div class="totais"><div><span>Total selecionado</span><b>${moeda(rs.total)}</b></div><div><span>A receber nas selecionadas</span><span>${moeda(rs.pendente)}</span></div></div>
         <div class="botoes" style="margin-top:12px">
           <button class="btn peq" id="tudo">Selecionar todas</button><button class="btn peq" id="nada">Limpar seleção</button>
-          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Registrar recebimento (${selPend.length})</button>
+          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Quitar selecionadas (${selPend.length})</button>
+          <a class="btn inteiro" href="#/recebimentos/novo?cliente=${st.cliente.id}&tipo=recebimento&volta=${encodeURIComponent(location.hash.slice(1))}">${I.dinheiro} Recebimento parcial / outro valor</a>
           <button class="btn" id="pdf" ${sel.length ? '' : 'disabled'}>${I.pdf} Gerar PDF</button>
           <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>Enviar por e-mail</button>
         </div>
@@ -1243,14 +1739,14 @@ async function telaRelatorios(params) {
   }
 
   async function receberSelecionadas() {
-    const pend = ordensSel().filter((o) => o.pagamento_status === 'pendente');
+    const pend = ordensSel().filter((o) => o.saldo > 0);
     if (!pend.length) return;
-    const total = pend.reduce((s2, o) => s2 + o.total, 0);
-    const lista = `<ul style="margin:6px 0 0;padding-left:18px">${pend.map((o) => `<li>OS #${num4(o.numero)} — ${esc(o.modelo)} — ${moeda(o.total)}</li>`).join('')}</ul>`;
-    const dataRec = await pedirDataRecebimento(`<b>${esc(st.cliente.nome)}</b> · ${pend.length} OS${lista}`, total);
-    if (!dataRec) return;
+    const total = pend.reduce((s2, o) => s2 + o.saldo, 0);
+    const lista = `<ul style="margin:6px 0 0;padding-left:18px">${pend.map((o) => `<li>OS #${num4(o.numero)} — ${esc(o.modelo)} — saldo ${moeda(o.saldo)}</li>`).join('')}</ul>`;
+    const rec = await pedirDataRecebimento(`<b>${esc(st.cliente.nome)}</b> · ${pend.length} OS${lista}`, total);
+    if (!rec) return;
     try {
-      const r = await api('/recebimentos', { method: 'POST', body: { cliente_id: st.cliente.id, os_ids: pend.map((o) => o.id), data: dataRec } });
+      const r = await api('/recebimentos', { method: 'POST', body: { cliente_id: st.cliente.id, os_ids: pend.map((o) => o.id), data: rec.data, forma: rec.forma, chave: novaChave() } });
       toast(`${r.quantidade} OS marcadas como recebidas (${moeda(r.total)})`, 'ok');
       carregar();
     } catch (e) { erroTela(e); if (e.dados?.codigo === 'conflito') carregar(); }
@@ -1351,6 +1847,9 @@ async function rotear() {
     if (p[0] === 'os' && p[1] === 'nova') return await telaNovaOS(params);
     if (p[0] === 'os') return await telaOS(Number(p[1]));
     if (p[0] === 'relatorios') return await telaRelatorios(params);
+    if (p[0] === 'recebimentos' && p[1] === 'novo') return await telaNovoMovimento(params);
+    if (p[0] === 'recebimentos') return await telaRecebimentos();
+    if (p[0] === 'despesas') return await telaDespesas(params);
     if (p[0] === 'config') return await telaConfig();
     if (p[0] === 'admin') return await telaAdmin();
     location.hash = '#/';

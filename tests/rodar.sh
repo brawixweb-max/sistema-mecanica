@@ -19,4 +19,5 @@ NO_PROXY=127.0.0.1,localhost npx wrangler dev --port 8787 --ip 127.0.0.1 > /tmp/
 for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8787/ && break; sleep 1; done
 node tests/api.test.mjs
 node tests/etapa2.test.mjs
+node tests/etapa3.test.mjs
 [ "$SEM_UI" = 1 ] || NO_PROXY=127.0.0.1,localhost python3 tests/ui_test.py

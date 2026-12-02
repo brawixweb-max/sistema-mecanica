@@ -124,9 +124,7 @@ async def main():
 
         # ===== etapa 2: relatórios e cobranças =====
         await ir(pg, '/'); await pg.wait_for_selector('text=Relatórios e cobranças'); await shot(pg, 'r01-inicio-com-relatorios')
-        await ir(pg, '/os/9'); await pg.wait_for_selector('#receber'); await shot(pg, 'r02-os-finalizada-a-receber', True)
-        await pg.click('#receber'); await pg.wait_for_selector('.modal [name=data]'); await shot(pg, 'r03-modal-recebimento')
-        await pg.click('.modal button:has-text("Voltar")')
+        await ir(pg, '/os/9'); await pg.wait_for_selector('text=Registrar pagamento'); await shot(pg, 'r02-os-finalizada-a-receber', True)
         await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'r04-relatorio-todos-30d', True)
         resultado['pdf_relatorio_geral_kb'] = round(await baixar_pdf(pg, '#pdf', 'relatorio-geral.pdf') / 1024, 1)
         # fechamento do cliente BR Veículos
@@ -149,6 +147,7 @@ async def main():
         resultado['email_ui'] = await pg.inner_text('#toast')
         # recebimento conjunto das pendentes
         await pg.click('#receber'); await pg.wait_for_selector('.modal button:has-text("Confirmar recebimento")'); await shot(pg, 'r08-recebimento-conjunto')
+        await pg.select_option('.modal [name=forma]', 'pix')
         await pg.click('.modal button:has-text("Confirmar recebimento")'); await pg.wait_for_selector('#toast.ok:has-text("recebidas")')
         await pg.wait_for_timeout(1200); await shot(pg, 'r09-apos-recebimento', True)
         resultado['pendente_apos_receber'] = (await pg.inner_text('.resumo-grade .amarelo b')).replace('\xa0', ' ')
@@ -158,6 +157,63 @@ async def main():
         await pg.click('#email'); await pg.wait_for_selector('.modal h3:has-text("Cliente sem e-mail")'); await shot(pg, 'r10-cliente-sem-email')
         await pg.click('.modal #ok'); await pg.wait_for_selector('.modal [name=email]'); await shot(pg, 'r11-cadastro-email')
         await pg.click('.modal button:has-text("Cancelar")')
+
+        # ===== etapa 3: recebimentos, créditos e despesas =====
+        async def cid(nome):
+            return await pg.evaluate("async n => (await (await fetch('/api/clientes?q=' + encodeURIComponent(n))).json()).itens[0].id", nome)
+        await ir(pg, '/'); await shot(pg, 'f01-inicio-etapa3', True)
+        # pagamento parcial distribuído: Transportes Lima deve R$ 300 em 2 OS; paga R$ 250
+        await ir(pg, '/recebimentos'); await shot(pg, 'f02-recebimentos', True)
+        await pg.click('text=Pagamento de OS'); await pg.wait_for_selector('#selCli')
+        await pg.click('#selCli'); await pg.wait_for_selector('.modal #q'); await pg.fill('.modal #q', 'Lima'); await pg.wait_for_timeout(700)
+        await pg.click('.modal [data-id]'); await pg.wait_for_selector('[data-os]')
+        await pg.fill('#valor', '250'); await pg.select_option('#forma', 'pix'); await pg.wait_for_timeout(300)
+        await shot(pg, 'f03-pagamento-distribuido', True)
+        txt = (await pg.inner_text('#resumo')).replace('\xa0', ' ')
+        assert 'R$ 50,00' in txt, txt   # saldo depois: 300 - 250
+        await pg.click('#salvar'); await pg.wait_for_selector('#toast.ok:has-text("Recebimento registrado")')
+        await pg.wait_for_selector('text=Movimentações'); await shot(pg, 'f04-cliente-lima-financeiro', True)
+        # adiantamento pela página do cliente (Carlos Souza)
+        carlos = await cid('Carlos Souza')
+        await ir(pg, f'/clientes/{carlos}'); await pg.click('text=Registrar adiantamento'); await pg.wait_for_selector('#valor')
+        await pg.fill('#valor', '500'); await pg.select_option('#forma', 'dinheiro'); await pg.fill('#desc', 'Adiantamento recebido')
+        await shot(pg, 'f05-adiantamento')
+        await pg.click('#salvar'); await pg.wait_for_selector('#toast.ok:has-text("Adiantamento")')
+        await pg.wait_for_selector('text=Usar crédito em OS')
+        # usar crédito: R$ 500 de crédito numa OS com saldo R$ 300 → sobra R$ 200
+        await pg.click('text=Usar crédito em OS'); await pg.wait_for_selector('[data-os]'); await pg.wait_for_timeout(400)
+        assert (await pg.input_value('#valor')) == '300,00', await pg.input_value('#valor')
+        await shot(pg, 'f06-usar-credito', True)
+        await pg.click('#salvar'); await pg.wait_for_selector('#toast.ok:has-text("Crédito aplicado")'); await pg.wait_for_timeout(900)
+        cred = (await pg.inner_text('.resumo-grade .verde b')).replace('\xa0', ' ')
+        assert cred == 'R$ 200,00', cred
+        await shot(pg, 'f07-cliente-carlos-credito', True)
+        # estorno pela tela (último lançamento ativo)
+        await pg.locator('[data-estornar]').last.click(); await pg.wait_for_selector('.modal [name=motivo]')
+        await pg.fill('.modal [name=motivo]', 'Teste de estorno pela tela'); await shot(pg, 'f08-estorno')
+        await pg.click('.modal button:has-text("Estornar")'); await pg.wait_for_selector('#toast.ok:has-text("estornada")'); await pg.wait_for_timeout(900)
+        await shot(pg, 'f09-apos-estorno', True)
+        # pagamento parcial a partir da OS (Mercado Central deve R$ 200)
+        merc = await cid('Mercado Central')
+        os_id = await pg.evaluate("async c => (await (await fetch('/api/clientes/' + c + '/financeiro')).json()).a_receber[0].id", merc)
+        await ir(pg, f'/os/{os_id}'); await pg.wait_for_selector('text=Saldo pendente'); await shot(pg, 'f10-os-parcial', True)
+        await pg.click('text=Registrar pagamento'); await pg.wait_for_selector('[data-os]:checked')
+        assert (await pg.input_value('#valor')) == '200,00'
+        await pg.select_option('#forma', 'cartao'); await pg.click('#salvar')
+        await pg.wait_for_selector('.selo.pago'); await shot(pg, 'f11-os-quitada', True)
+        # despesas
+        await ir(pg, '/despesas'); await pg.wait_for_selector('#nova')
+        await pg.fill('#nova [name=descricao]', 'Gasolina da moto'); await pg.fill('#nova [name=valor]', '45,90')
+        await pg.select_option('#nova [name=categoria_id]', label='Combustível')
+        await pg.click('#nova button.primario'); await pg.wait_for_selector('#toast.ok:has-text("Despesa registrada")'); await pg.wait_for_timeout(900)
+        await shot(pg, 'f12-despesas', True)
+        await pg.click('.chip[data-p="30d"]'); await pg.wait_for_selector('#pdf')
+        resultado['pdf_despesas_kb'] = round(await baixar_pdf(pg, '#pdf', 'despesas.pdf') / 1024, 1)
+        await pg.click('[data-d]'); await pg.wait_for_selector('.modal #exc'); await shot(pg, 'f13-editar-despesa'); await pg.click('.modal-fundo', position={'x': 5, 'y': 5})
+        # relatórios ampliados
+        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('text=Resultado operacional simplificado')
+        await shot(pg, 'f14-relatorio-geral', True)
+        resultado['pdf_relatorio_geral_etapa3_kb'] = round(await baixar_pdf(pg, '#pdf', 'relatorio-geral-etapa3.pdf') / 1024, 1)
 
         # documento grande: 60 itens → várias páginas, nada cortado
         oid = await pg.evaluate('''async () => {
@@ -181,6 +237,8 @@ async def main():
         await ir(pg, '/os/2'); await shot(pg, 'a02-os', True)
         await ir(pg, '/orcamentos/novo'); await shot(pg, 'a03-orcamento-novo', True)
         await ir(pg, '/relatorios?cliente=1&periodo=mes'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'a04-relatorio-cliente', True)
+        await ir(pg, '/despesas'); await pg.wait_for_selector('#nova'); await shot(pg, 'a05-despesas', True)
+        await ir(pg, '/recebimentos/novo?tipo=recebimento&cliente=1'); await pg.wait_for_timeout(800); await shot(pg, 'a06-recebimento', True)
         await ctx.close()
 
         # ================= Computador (1366x800) + administrador =================
@@ -192,6 +250,7 @@ async def main():
         await ir(pg, '/os/3'); await shot(pg, 'd03-os-finalizada', True)
         await ir(pg, '/admin'); await shot(pg, 'd04-admin', True)
         await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'd05-relatorios', True)
+        await ir(pg, '/despesas'); await pg.wait_for_selector('#nova'); await shot(pg, 'd06-despesas', True)
         # mecânico não vê admin
         await ctx.close()
 
