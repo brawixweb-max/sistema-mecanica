@@ -122,6 +122,43 @@ async def main():
         await pg.click('.modal button:has-text("Salvar")'); await pg.wait_for_selector('.modal h3:has-text("Já existe")')
         await shot(pg, 'm21-alerta-duplicado')
 
+        # ===== etapa 2: relatórios e cobranças =====
+        await ir(pg, '/'); await pg.wait_for_selector('text=Relatórios e cobranças'); await shot(pg, 'r01-inicio-com-relatorios')
+        await ir(pg, '/os/9'); await pg.wait_for_selector('#receber'); await shot(pg, 'r02-os-finalizada-a-receber', True)
+        await pg.click('#receber'); await pg.wait_for_selector('.modal [name=data]'); await shot(pg, 'r03-modal-recebimento')
+        await pg.click('.modal button:has-text("Voltar")')
+        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'r04-relatorio-todos-30d', True)
+        resultado['pdf_relatorio_geral_kb'] = round(await baixar_pdf(pg, '#pdf', 'relatorio-geral.pdf') / 1024, 1)
+        # fechamento do cliente BR Veículos
+        await pg.click('#selCli'); await pg.wait_for_selector('.modal #q'); await pg.fill('.modal #q', 'BR Ve'); await pg.wait_for_timeout(700)
+        await pg.click('.modal [data-id]'); await pg.wait_for_selector('.barra-sel')
+        await pg.click('.chip[data-p="semana"]'); await pg.wait_for_timeout(900)
+        await pg.click('.chip[data-p="30d"]'); await pg.wait_for_selector('.barra-sel')
+        await shot(pg, 'r05-fechamento-cliente', True)
+        resultado['pdf_fechamento_kb'] = round(await baixar_pdf(pg, '#pdf', 'fechamento-br.pdf') / 1024, 1)
+        # desmarca uma OS e confere o total selecionado
+        n_antes = await pg.eval_on_selector_all('[data-sel]:checked', 'e => e.length')
+        await pg.locator('[data-sel]').first.uncheck(); await pg.wait_for_timeout(300)
+        n_depois = await pg.eval_on_selector_all('[data-sel]:checked', 'e => e.length')
+        assert n_depois == n_antes - 1, (n_antes, n_depois)
+        await pg.click('#tudo'); await pg.wait_for_timeout(300)
+        # enviar por e-mail (provedor falso local)
+        await pg.click('#email'); await pg.wait_for_selector('.modal h3:has-text("Enviar relatório")'); await shot(pg, 'r06-confirmar-email')
+        await pg.click('.modal #ok'); await pg.wait_for_selector('#toast.ok:has-text("E-mail enviado")', timeout=15000)
+        await pg.wait_for_timeout(800); await shot(pg, 'r07-email-enviado', True)
+        resultado['email_ui'] = await pg.inner_text('#toast')
+        # recebimento conjunto das pendentes
+        await pg.click('#receber'); await pg.wait_for_selector('.modal button:has-text("Confirmar recebimento")'); await shot(pg, 'r08-recebimento-conjunto')
+        await pg.click('.modal button:has-text("Confirmar recebimento")'); await pg.wait_for_selector('#toast.ok:has-text("recebidas")')
+        await pg.wait_for_timeout(1200); await shot(pg, 'r09-apos-recebimento', True)
+        resultado['pendente_apos_receber'] = (await pg.inner_text('.resumo-grade .amarelo b')).replace('\xa0', ' ')
+        # cliente sem e-mail → aviso de cadastro
+        await pg.click('#selCli'); await pg.wait_for_selector('.modal #q'); await pg.fill('.modal #q', 'joao'); await pg.wait_for_timeout(700)
+        await pg.click('.modal [data-id]'); await pg.wait_for_selector('.barra-sel')
+        await pg.click('#email'); await pg.wait_for_selector('.modal h3:has-text("Cliente sem e-mail")'); await shot(pg, 'r10-cliente-sem-email')
+        await pg.click('.modal #ok'); await pg.wait_for_selector('.modal [name=email]'); await shot(pg, 'r11-cadastro-email')
+        await pg.click('.modal button:has-text("Cancelar")')
+
         # documento grande: 60 itens → várias páginas, nada cortado
         oid = await pg.evaluate('''async () => {
           const h = { 'content-type': 'application/json', 'x-app': 'oficina' };
@@ -143,6 +180,7 @@ async def main():
         await shot(pg, 'a01-inicio')
         await ir(pg, '/os/2'); await shot(pg, 'a02-os', True)
         await ir(pg, '/orcamentos/novo'); await shot(pg, 'a03-orcamento-novo', True)
+        await ir(pg, '/relatorios?cliente=1&periodo=mes'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'a04-relatorio-cliente', True)
         await ctx.close()
 
         # ================= Computador (1366x800) + administrador =================
@@ -153,6 +191,7 @@ async def main():
         await ir(pg, '/os?aba=historico'); await shot(pg, 'd02-os-historico')
         await ir(pg, '/os/3'); await shot(pg, 'd03-os-finalizada', True)
         await ir(pg, '/admin'); await shot(pg, 'd04-admin', True)
+        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('.resumo-grade'); await shot(pg, 'd05-relatorios', True)
         # mecânico não vê admin
         await ctx.close()
 

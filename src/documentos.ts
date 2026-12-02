@@ -248,13 +248,16 @@ export async function listarOS(c: Ctx) {
   const w: string[] = [];
   const p: unknown[] = [];
   const st = c.url.searchParams.get('status');
-  if (st === 'aberta' || st === 'finalizada') { w.push('o.status = ?'); p.push(st); }
+  if (st === 'aberta' || st === 'finalizada' || st === 'cancelada') { w.push('o.status = ?'); p.push(st); }
+  const pg = c.url.searchParams.get('pagamento');
+  if (pg === 'pendente' || pg === 'recebido') { w.push("o.status = 'finalizada' AND o.pagamento_status = ?"); p.push(pg); }
   const per = periodo(c.url, 'o.criado_em');
   const busca = filtroBusca((c.url.searchParams.get('q') || '').trim().slice(0, 60), 'o');
   w.push(...per.w, ...busca.w); p.push(...per.p, ...busca.p);
   const ordem = st === 'aberta' ? 'o.atualizado_em DESC, o.id DESC' : 'o.id DESC';
   const r = await c.env.DB.prepare(
-    `SELECT o.id, o.numero, o.status, o.total, o.criado_em, o.atualizado_em, o.finalizada_em, c.nome AS cliente, c.telefone, v.modelo, v.placa
+    `SELECT o.id, o.numero, o.status, o.pagamento_status, o.recebido_em, o.total, o.criado_em, o.atualizado_em, o.finalizada_em,
+       c.nome AS cliente, c.telefone, v.modelo, v.placa
      FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
      ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY ${ordem} LIMIT ? OFFSET ?`,
   ).bind(...p, limite + 1, offset).all();
@@ -421,6 +424,7 @@ export async function reabrirOS(c: Ctx) {
   const motivo = texto(b.motivo, 500, true, 'Motivo');
   const o = await carregarOS(c.env, oid);
   if (o.status !== 'finalizada') throw new HttpError(400, 'A OS não está finalizada');
+  if (o.pagamento_status === 'recebido') throw new HttpError(400, 'Esta OS já está marcada como recebida. Desfaça o recebimento antes de reabrir.');
   const itens = await c.env.DB.prepare(`SELECT ${COLS_ITEM} FROM os_itens WHERE os_id = ? AND removido_em IS NULL`).bind(oid).all();
   await c.env.DB.batch([
     registrar(c.env, 'os', oid, 'reaberta_admin', c.user.id, {
@@ -430,5 +434,105 @@ export async function reabrirOS(c: Ctx) {
       `UPDATE ordens_servico SET status = 'aberta', finalizada_em = NULL, snapshot = NULL, versao = versao + 1, atualizado_em = datetime('now') WHERE id = ?`,
     ).bind(oid),
   ]);
+  return json({ ok: true });
+}
+
+// ===================================================================
+// PAGAMENTO (independente do estado do serviço)
+// ===================================================================
+/** Data do recebimento: AAAA-MM-DD (horário de Brasília). Padrão: hoje. Não aceita data futura. */
+function dataRecebimento(v: unknown): string {
+  const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  if (v === undefined || v === null || v === '') return hoje;
+  const s = String(v);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s + 'T12:00:00Z'))) throw new HttpError(400, 'Data do recebimento inválida');
+  if (s > hoje) throw new HttpError(400, 'A data do recebimento não pode ser futura');
+  if (s < '2020-01-01') throw new HttpError(400, 'Data do recebimento inválida');
+  return s;
+}
+
+export async function registrarRecebimento(c: Ctx) {
+  const oid = id(c.params.id);
+  const b = await corpo(c.req);
+  const data = dataRecebimento(b.data);
+  const o = await carregarOS(c.env, oid);
+  if (o.status !== 'finalizada') throw new HttpError(400, 'Só é possível registrar recebimento de OS finalizada');
+  if (o.pagamento_status === 'recebido') throw new HttpError(400, 'Esta OS já está marcada como recebida');
+  const res = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE ordens_servico SET pagamento_status = 'recebido', recebido_em = ?, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
+       WHERE id = ? AND status = 'finalizada' AND pagamento_status = 'pendente'`,
+    ).bind(data, oid),
+    registrar(c.env, 'os', oid, 'pagamento_recebido', c.user.id, { data, total: o.total }),
+  ]);
+  if (!res[0].meta.changes) throw conflito();
+  return json({ ok: true });
+}
+
+export async function desfazerRecebimento(c: Ctx) {
+  const oid = id(c.params.id);
+  const o = await carregarOS(c.env, oid);
+  if (o.pagamento_status !== 'recebido') throw new HttpError(400, 'Esta OS não está marcada como recebida');
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE ordens_servico SET pagamento_status = 'pendente', recebido_em = NULL, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
+       WHERE id = ? AND pagamento_status = 'recebido'`,
+    ).bind(oid),
+    registrar(c.env, 'os', oid, 'recebimento_desfeito', c.user.id, { data_anterior: o.recebido_em, total: o.total }),
+  ]);
+  return json({ ok: true });
+}
+
+/** Recebimento conjunto: várias OS finalizadas e pendentes do MESMO cliente. Tudo ou nada. */
+export async function recebimentoConjunto(c: Ctx) {
+  const b = await corpo<{ cliente_id: number; os_ids: number[]; data?: string }>(c.req);
+  const clienteId = id(b.cliente_id, 'Cliente');
+  const ids = [...new Set((Array.isArray(b.os_ids) ? b.os_ids : []).map((x) => id(x, 'OS')))];
+  if (!ids.length) throw new HttpError(400, 'Selecione pelo menos uma OS');
+  if (ids.length > 500) throw new HttpError(400, 'Selecione no máximo 500 OS por vez');
+  const data = dataRecebimento(b.data);
+  const marc = ids.map(() => '?').join(',');
+  const r = await c.env.DB.prepare(
+    `SELECT id, numero, cliente_id, status, pagamento_status, total FROM ordens_servico WHERE id IN (${marc})`,
+  ).bind(...ids).all<{ id: number; numero: number; cliente_id: number; status: string; pagamento_status: string; total: number }>();
+  const achadas = r.results;
+  if (achadas.length !== ids.length) throw new HttpError(400, 'Alguma OS selecionada não existe');
+  const invalidas = achadas.filter((o) => o.cliente_id !== clienteId || o.status !== 'finalizada' || o.pagamento_status !== 'pendente');
+  if (invalidas.length) {
+    throw new HttpError(400, `Estas OS não podem ser recebidas (outro cliente, não finalizada ou já recebida): ${invalidas.map((o) => '#' + o.numero).join(', ')}`);
+  }
+  const total = achadas.reduce((s, o) => s + o.total, 0);
+  // um único UPDATE com todas as condições: ou todas mudam, ou o lote é desfeito
+  const res = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE ordens_servico SET pagamento_status = 'recebido', recebido_em = ?, versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
+       WHERE id IN (${marc}) AND cliente_id = ? AND status = 'finalizada' AND pagamento_status = 'pendente'
+         AND (SELECT COUNT(*) FROM ordens_servico WHERE id IN (${marc}) AND cliente_id = ? AND status = 'finalizada' AND pagamento_status = 'pendente') = ?`,
+    ).bind(data, ...ids, clienteId, ...ids, clienteId, ids.length),
+    registrar(c.env, 'cliente', clienteId, 'recebimento_conjunto', c.user.id, { data, os: achadas.map((o) => o.numero), total }),
+  ]);
+  if (res[0].meta.changes !== ids.length) {
+    // corrida rara (outro aparelho recebeu uma delas ao mesmo tempo): nada foi alterado
+    throw new HttpError(409, 'Algumas OS foram alteradas em outro aparelho. Recarregue e confira.', { codigo: 'conflito' });
+  }
+  return json({ ok: true, quantidade: ids.length, total });
+}
+
+/** Cancela OS em andamento (serviço não será realizado). Fica no histórico, fora dos relatórios. */
+export async function cancelarOS(c: Ctx) {
+  const oid = id(c.params.id);
+  const b = await corpo(c.req);
+  const versao = inteiro(b.versao, 'Versão');
+  const motivo = texto(b.motivo, 500, true, 'Motivo do cancelamento');
+  const o = await carregarOS(c.env, oid);
+  if (o.status !== 'aberta') throw new HttpError(400, 'Só é possível cancelar OS em andamento');
+  const res = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE ordens_servico SET status = 'cancelada', cancelada_em = datetime('now'), versao = versao + 1, atualizado_em = strftime('%Y-%m-%d %H:%M:%f', 'now')
+       WHERE id = ? AND versao = ? AND status = 'aberta'`,
+    ).bind(oid, versao),
+    registrar(c.env, 'os', oid, 'cancelada', c.user.id, { motivo, total_parcial: o.total }),
+  ]);
+  if (!res[0].meta.changes) throw conflito();
   return json({ ok: true });
 }

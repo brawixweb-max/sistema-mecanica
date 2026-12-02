@@ -4,6 +4,7 @@ import { login, logout, trocarSenha, usuarioDaSessao } from './auth';
 import * as cad from './cadastros';
 import * as doc from './documentos';
 import * as adm from './admin';
+import * as rel from './relatorios';
 
 type Handler = (c: Ctx) => Promise<Response>;
 type Rota = [string, RegExp, string[], Handler, boolean?]; // método, padrão, params, handler, somenteAdmin
@@ -53,6 +54,14 @@ r('POST', '/api/os/:id/itens', doc.adicionarItemOS);
 r('PUT', '/api/os/:id/itens/:item', doc.editarItemOS);
 r('DELETE', '/api/os/:id/itens/:item', doc.removerItemOS);
 r('POST', '/api/os/:id/finalizar', doc.finalizarOS);
+r('POST', '/api/os/:id/cancelar', doc.cancelarOS);
+r('POST', '/api/os/:id/recebimento', doc.registrarRecebimento);
+r('POST', '/api/os/:id/desfazer-recebimento', doc.desfazerRecebimento);
+r('POST', '/api/recebimentos', doc.recebimentoConjunto);
+
+r('GET', '/api/relatorios', rel.relatorio);
+r('POST', '/api/relatorios/email', rel.enviarRelatorio);
+r('GET', '/api/relatorios/envios', rel.listarEnvios);
 
 r('GET', '/api/admin/usuarios', adm.listarUsuarios, true);
 r('POST', '/api/admin/usuarios', adm.criarUsuario, true);

@@ -10,7 +10,10 @@ const num4 = (n) => String(n).padStart(4, '0');
 const utc = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z') : null);
 const data = (s) => (s ? utc(s).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
 const dataHora = (s) => (s ? utc(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
-const STATUS = { rascunho: 'Rascunho', emitido: 'Emitido', cancelado: 'Cancelado', aberta: 'Em andamento', finalizada: 'Finalizada' };
+const STATUS = { rascunho: 'Rascunho', emitido: 'Emitido', cancelado: 'Cancelado', aberta: 'Em andamento', finalizada: 'Finalizada', cancelada: 'Cancelada' };
+const PAG = { pendente: 'A receber', recebido: 'Recebido' };
+const seloPag = (d) => (d.status === 'finalizada' && d.pagamento_status ? `<span class="selo ${d.pagamento_status}">${PAG[d.pagamento_status]}</span>` : '');
+const dataLocal = (s) => (s ? s.split('-').reverse().join('/') : ''); // AAAA-MM-DD → DD/MM/AAAA
 const qtdTxt = (m) => escalaParaTexto(m, 1000);
 const horasTxt = (c) => escalaParaTexto(c, 100) + ' h';
 
@@ -28,6 +31,7 @@ const I = {
   lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
   zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
+  rel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   mais: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
 };
@@ -131,6 +135,7 @@ function confirmar(titulo, texto = '', botao = 'Confirmar', classe = 'primario')
   });
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const form = (f) => Object.fromEntries(new FormData(f).entries());
 
 /** Envia; se o servidor avisar de possível duplicidade, pergunta e reenvia com confirmar=true. */
@@ -190,6 +195,8 @@ async function telaInicio() {
           <small class="${r.os_abertas ? 'aberto' : ''}">${r.os_abertas ? `${r.os_abertas} em aberto` : 'Nenhuma em aberto'}</small></span></a>
         <a class="opcao" href="#/clientes"><span class="ic">${I.cli}</span><span><b>Clientes e veículos</b><small>Cadastro e histórico</small></span></a>
         <a class="opcao" href="#/catalogo"><span class="ic">${I.pecas}</span><span><b>Peças e serviços</b><small>Itens usados com frequência</small></span></a>
+        <a class="opcao" href="#/relatorios"><span class="ic">${I.rel}</span><span><b>Relatórios e cobranças</b>
+          <small class="${r.a_receber?.quantidade ? 'aberto' : ''}">${r.a_receber?.quantidade ? `${moeda(r.a_receber.total)} a receber` : 'Nada pendente de recebimento'}</small></span></a>
       </nav>
       <a class="link-sec" href="#/orcamentos">Consultar orçamentos salvos ›</a>
       <div class="rodape-inicio">
@@ -207,7 +214,8 @@ async function telaInicio() {
 // ---------- clientes e veículos ----------
 function formCliente(c = {}) {
   return `<div class="campo"><label>Nome do cliente ou empresa *</label><input name="nome" required maxlength="120" value="${esc(c.nome)}" autocomplete="off"></div>
-    <div class="campo"><label>Telefone / WhatsApp com DDD *</label><input name="telefone" required type="tel" inputmode="tel" placeholder="(51) 99999-1234" value="${esc(c.telefone ? formatarTelefone(c.telefone) : '')}"></div>`;
+    <div class="campo"><label>Telefone / WhatsApp com DDD *</label><input name="telefone" required type="tel" inputmode="tel" placeholder="(51) 99999-1234" value="${esc(c.telefone ? formatarTelefone(c.telefone) : '')}"></div>
+    <div class="campo"><label>E-mail (opcional)</label><input name="email" type="email" inputmode="email" autocapitalize="none" maxlength="120" placeholder="Para receber relatórios" value="${esc(c.email)}"></div>`;
 }
 function formVeiculo(v = {}) {
   return `<div class="campo"><label>Modelo do veículo *</label><input name="modelo" required maxlength="80" placeholder="Ex.: Volkswagen Voyage" value="${esc(v.modelo)}" autocomplete="off"></div>
@@ -217,6 +225,7 @@ function formVeiculo(v = {}) {
 function validarCliente(d) {
   if (!d.nome.trim()) return 'Informe o nome';
   if (!normalizarTelefone(d.telefone)) return 'Telefone inválido. Informe DDD + número.';
+  if (d.email && !EMAIL_RE.test(d.email.trim())) return 'E-mail inválido';
   return null;
 }
 function validarVeiculo(d) {
@@ -321,7 +330,7 @@ function listaDocs(lista, tipo) {
   return `<ul class="lista">${lista.map((d) => `<li><a class="linha" href="#/${tipo === 'os' ? 'os' : 'orcamentos'}/${d.id}">
     <div class="p"><b>${tipo === 'os' ? 'OS' : 'Orçamento'} #${num4(d.numero)}${d.modelo ? ' — ' + esc(d.modelo) : ''}</b>
     <span>${data(d.criado_em)}${d.placa ? ' · ' + esc(formatarPlaca(d.placa)) : ''}</span></div>
-    <div class="d">${moeda(d.total)}<div><span class="selo ${d.status}">${STATUS[d.status]}</span></div></div></a></li>`).join('')}</ul>`;
+    <div class="d">${moeda(d.total)}<div><span class="selo ${d.status}">${STATUS[d.status]}</span> ${seloPag(d)}</div></div></a></li>`).join('')}</ul>`;
 }
 
 async function telaCliente(id) {
@@ -331,7 +340,9 @@ async function telaCliente(id) {
     <div class="card">
       <h2>Dados <button class="btn peq" id="ed">${I.edit} Editar</button></h2>
       <dl class="dados"><dt>Nome</dt><dd>${esc(c.nome)}</dd>
-      <dt>Telefone</dt><dd><a href="tel:+55${tel}">${esc(formatarTelefone(tel))}</a> · <a href="https://wa.me/55${tel}" target="_blank" rel="noopener">WhatsApp</a></dd></dl>
+      <dt>Telefone</dt><dd><a href="tel:+55${tel}">${esc(formatarTelefone(tel))}</a> · <a href="https://wa.me/55${tel}" target="_blank" rel="noopener">WhatsApp</a></dd>
+      <dt>E-mail</dt><dd>${c.email ? esc(c.email) : '<span class="muted">não cadastrado</span>'}</dd></dl>
+      <a class="btn bloco" style="margin-top:12px" href="#/relatorios?cliente=${c.id}">${I.rel} Relatório e cobranças deste cliente</a>
     </div>
     <div class="card">
       <h2>Veículos <button class="btn peq azul" id="addv">${I.mais} Veículo</button></h2>
@@ -766,7 +777,7 @@ async function telaListaOS(params) {
   const m = tela('Ordens de serviço', `
     <a class="btn primario bloco" href="#/os/nova" style="margin-bottom:14px">${I.mais} Nova ordem de serviço</a>
     <div class="abas"><button data-aba="abertas" class="${aba === 'abertas' ? 'on' : ''}">Em aberto</button><button data-aba="historico" class="${aba === 'historico' ? 'on' : ''}">Histórico</button></div>
-    <div id="filt" ${aba === 'abertas' ? 'hidden' : ''}>${filtrosHTML([['', 'Todas'], ['aberta', 'Em andamento'], ['finalizada', 'Finalizadas']])}</div>
+    <div id="filt" ${aba === 'abertas' ? 'hidden' : ''}>${filtrosHTML([['', 'Todas'], ['aberta', 'Em andamento'], ['finalizada', 'Finalizadas'], ['a_receber', 'Finalizadas a receber'], ['recebido', 'Finalizadas recebidas'], ['cancelada', 'Canceladas']])}</div>
     <div class="card" id="res"></div>`);
   m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => { location.hash = `#/os?aba=${b.dataset.aba}`; }));
   const g = (s) => m.querySelector(s);
@@ -775,7 +786,10 @@ async function telaListaOS(params) {
     if (aba === 'abertas') qs.set('status', 'aberta');
     else {
       if (g('#q').value.trim()) qs.set('q', g('#q').value.trim());
-      if (g('#st').value) qs.set('status', g('#st').value);
+      const st = g('#st').value;
+      if (st === 'a_receber') qs.set('pagamento', 'pendente');
+      else if (st === 'recebido') qs.set('pagamento', 'recebido');
+      else if (st) qs.set('status', st);
       if (g('#de').value) qs.set('de', g('#de').value);
       if (g('#ate').value) qs.set('ate', g('#ate').value);
     }
@@ -784,13 +798,30 @@ async function telaListaOS(params) {
     <span>Cliente: ${esc(d.cliente)}</span>
     <span>${aba === 'abertas' ? `Aberta em ${data(d.criado_em)} · atualizada ${dataHora(d.atualizado_em)}` : `Abertura ${data(d.criado_em)}${d.finalizada_em ? ' · Finalização ' + data(d.finalizada_em) : ''}`}</span></div>
     <div class="d"><span class="muted" style="font-size:.78rem;font-weight:500">${d.status === 'aberta' ? 'Total parcial' : 'Total'}</span><br>${moeda(d.total)}
-    <div><span class="selo ${d.status}">${STATUS[d.status]}</span></div></div></a></li>`,
+    <div><span class="selo ${d.status}">${STATUS[d.status]}</span> ${seloPag(d)}</div></div></a></li>`,
   aba === 'abertas' ? 'Nenhuma OS em aberto.' : 'Nenhuma OS encontrada.');
   if (aba === 'historico') {
     g('#q').addEventListener('input', debounce(() => carregar(true)));
     ['#st', '#de', '#ate'].forEach((s) => g(s).addEventListener('change', () => carregar(true)));
   }
   await carregar(true);
+}
+
+const hojeBR = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()); // AAAA-MM-DD
+
+/** Pergunta a data do recebimento (padrão: hoje). Resolve AAAA-MM-DD ou null. */
+function pedirDataRecebimento(descricao, total) {
+  return new Promise((resolve) => {
+    let res = null;
+    modal(`<h3>Registrar recebimento</h3><div class="resumo" style="margin-bottom:12px">${descricao}<br>Valor: <b>${moeda(total)}</b></div>
+      <form id="fm"><div class="campo"><label>Data do recebimento</label><input type="date" name="data" required max="${hojeBR()}" value="${hojeBR()}"></div>
+      <p class="ajuda" style="margin-top:-6px">Confirme somente depois de conferir o pagamento.</p>
+      <div class="botoes"><button type="button" class="btn" data-fechar>Voltar</button><button class="btn verde">Confirmar recebimento</button></div></form>`,
+    (m, fechar, fundo) => {
+      fundo.addEventListener('fechado', () => resolve(res));
+      m.querySelector('#fm').onsubmit = (e) => { e.preventDefault(); res = e.target.data.value; fechar(); };
+    });
+  });
 }
 
 async function telaOS(id) {
@@ -804,6 +835,7 @@ async function telaOS(id) {
         <dt>Veículo</dt><dd>${esc(vei.modelo)}</dd><dt>Placa</dt><dd>${esc(formatarPlaca(vei.placa))}</dd>
         <dt>Abertura</dt><dd>${dataHora(o.criado_em)}</dd>
         ${o.finalizada_em ? `<dt>Finalização</dt><dd>${dataHora(o.finalizada_em)}</dd>` : ''}
+        ${o.cancelada_em ? `<dt>Cancelamento</dt><dd>${dataHora(o.cancelada_em)}</dd>` : ''}
         ${o.orcamento ? `<dt>Origem</dt><dd><a href="#/orcamentos/${o.orcamento.id}">Orçamento #${num4(o.orcamento.numero)}</a></dd>` : ''}
       </dl></div>
     ${aberta ? '<div class="aviso">Cada lançamento é salvo na hora. Pode sair desta tela: a OS continua aberta.</div>' : ''}
@@ -813,12 +845,19 @@ async function telaOS(id) {
       <div style="margin-top:12px">${htmlTotais(o)}</div></div>
     <div class="card"><h2>Observações ${aberta ? `<button class="btn peq" id="obs">${I.edit} Editar</button>` : ''}</h2>
       <p style="white-space:pre-wrap;margin:0" class="${o.observacoes ? '' : 'muted'}">${o.observacoes ? esc(o.observacoes) : 'Nenhuma observação.'}</p></div>
+    ${o.status === 'finalizada' ? `<div class="card"><h2>Pagamento <span class="selo ${o.pagamento_status}">${PAG[o.pagamento_status]}</span></h2>
+      ${o.pagamento_status === 'recebido'
+        ? `<p style="margin:0 0 12px">Recebido em <b>${dataLocal(o.recebido_em)}</b> — ${moeda(o.total)}</p><button class="btn bloco" id="desf">Desfazer recebimento</button>`
+        : `<p style="margin:0 0 12px">Serviço finalizado. Valor a receber: <b>${moeda(o.total)}</b></p><button class="btn verde bloco" id="receber">${I.ok} Marcar como recebida</button>`}
+    </div>` : ''}
+    ${o.status === 'cancelada' ? '<div class="aviso amarelo">OS cancelada: não entra nos relatórios nem nas cobranças.</div>' : ''}
     <div id="pixBox"></div>
     <div class="botoes">
       ${aberta ? `<button class="btn verde inteiro" id="fin">${I.ok} Finalizar ordem de serviço</button>` : ''}
-      <button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>
+      ${o.status !== 'cancelada' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>` : ''}
       ${aberta && !o.itens.length ? '<button class="btn perigo inteiro" id="exc">Excluir OS vazia</button>' : ''}
-      ${!aberta && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
+      ${aberta && o.itens.length ? '<button class="btn perigo inteiro" id="canc">Cancelar OS</button>' : ''}
+      ${o.status === 'finalizada' && o.pagamento_status === 'pendente' && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
       <a class="btn inteiro" href="#/os">Ver outras OS em aberto</a>
       <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
     </div>`, '#/os');
@@ -875,8 +914,27 @@ async function telaOS(id) {
       try { await api(`/os/${id}`, { method: 'DELETE' }); toast('OS excluída', 'ok'); location.hash = '#/os'; } catch (e) { erroTela(e); }
     });
   }
-  m.querySelector('#zap').onclick = () => compartilhar('os', o);
-  m.querySelector('#pdf').onclick = () => compartilhar('os', o, true);
+  m.querySelector('#zap')?.addEventListener('click', () => compartilhar('os', o));
+  m.querySelector('#pdf')?.addEventListener('click', () => compartilhar('os', o, true));
+  m.querySelector('#receber')?.addEventListener('click', async () => {
+    const data = await pedirDataRecebimento(`OS #${num4(o.numero)} — ${esc(cli.nome)}`, o.total);
+    if (!data) return;
+    try { await api(`/os/${id}/recebimento`, { method: 'POST', body: { data } }); toast('Recebimento registrado', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
+  });
+  m.querySelector('#desf')?.addEventListener('click', async () => {
+    if (!(await confirmar('Desfazer o recebimento?', 'A OS volta a aparecer como "a receber". A alteração fica registrada no histórico.', 'Desfazer', 'perigo'))) return;
+    try { await api(`/os/${id}/desfazer-recebimento`, { method: 'POST', body: {} }); toast('Recebimento desfeito', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
+  });
+  m.querySelector('#canc')?.addEventListener('click', () => modal(`<h3>Cancelar esta OS?</h3>
+    <p class="muted">Use quando o serviço não for realizado. A OS fica no histórico como cancelada e não entra nos relatórios.</p>
+    <form id="fm"><div class="campo"><label>Motivo *</label><textarea name="motivo" required maxlength="500" placeholder="Ex.: cliente desistiu do serviço"></textarea></div>
+    <div class="botoes"><button type="button" class="btn" data-fechar>Voltar</button><button class="btn perigo">Cancelar OS</button></div></form>`,
+  (mm, fechar) => {
+    mm.querySelector('#fm').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api(`/os/${id}/cancelar`, { method: 'POST', body: { versao, motivo: e.target.motivo.value } }); fechar(); toast('OS cancelada', 'ok'); recarregar(); } catch (er) { fechar(); falhaOS(er); }
+    };
+  }));
   m.querySelector('#reab')?.addEventListener('click', () => modal(`<h3>Reabrir OS finalizada</h3>
     <p class="muted">Correção excepcional. Os dados da finalização ficam guardados no histórico.</p>
     <form id="fm"><div class="campo"><label>Motivo *</label><textarea name="motivo" required maxlength="500"></textarea></div>
@@ -1025,6 +1083,249 @@ async function telaAdmin() {
   m.querySelector('#novoUser')?.addEventListener('click', () => editar(null));
 }
 
+
+// ---------- relatórios e cobranças ----------
+const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function periodoDe(chave) {
+  const h = hojeBR();
+  if (chave === 'hoje') return [h, h];
+  if (chave === '7d') return [somaDias(h, -6), h];
+  if (chave === '30d') return [somaDias(h, -29), h];
+  if (chave === 'semana') { const dow = new Date(h + 'T12:00:00Z').getUTCDay(); return [somaDias(h, -((dow + 6) % 7)), h]; } // segunda-feira
+  if (chave === 'mes') return [h.slice(0, 8) + '01', h];
+  return null;
+}
+const PERIODOS = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['semana', 'Esta semana'], ['mes', 'Este mês'], ['personalizado', 'Personalizado']];
+
+function resumoDe(ordens) {
+  const r = { quantidade: 0, total_pecas: 0, total_mao_obra: 0, total: 0, recebido: 0, pendente: 0 };
+  for (const o of ordens) {
+    r.quantidade++; r.total_pecas += o.total_pecas; r.total_mao_obra += o.total_mao_obra; r.total += o.total;
+    if (o.pagamento_status === 'recebido') r.recebido += o.total; else r.pendente += o.total;
+  }
+  return r;
+}
+function htmlResumo(r) {
+  return `<div class="resumo-grade">
+    <div><span>Ordens finalizadas</span><b>${r.quantidade}</b></div>
+    <div><span>Total executado</span><b>${moeda(r.total)}</b></div>
+    <div class="verde"><span>Total recebido</span><b>${moeda(r.recebido)}</b></div>
+    <div class="amarelo"><span>Total pendente</span><b>${moeda(r.pendente)}</b></div>
+  </div>
+  <div class="totais" style="margin-top:8px"><div><span>Total das peças</span><span>${moeda(r.total_pecas)}</span></div>
+  <div><span>Total da mão de obra</span><span>${moeda(r.total_mao_obra)}</span></div></div>`;
+}
+
+async function telaRelatorios(params) {
+  const st = {
+    cliente: null,
+    periodo: params.get('periodo') || 'mes',
+    de: params.get('de') || '', ate: params.get('ate') || '',
+    dados: null, sel: new Set(),
+  };
+  if (params.get('cliente')) {
+    const c = await api(`/clientes/${Number(params.get('cliente'))}`);
+    st.cliente = { id: c.id, nome: c.nome };
+  }
+  const m = tela('Relatórios e cobranças', `
+    <div class="card">
+      <div class="campo"><label>Cliente</label>
+        <div class="seletor"><button type="button" class="escolha" id="selCli"><span></span><span class="seta">›</span></button>
+        <button type="button" class="btn" id="todos" title="Todos os clientes">Todos</button></div></div>
+      <label>Período</label>
+      <div class="chips" id="chips">${PERIODOS.map(([k, t]) => `<button type="button" class="chip" data-p="${k}">${t}</button>`).join('')}</div>
+      <div class="grade2" id="pers" style="margin-top:10px">
+        <div class="campo"><label for="de">De</label><input id="de" type="date"></div>
+        <div class="campo"><label for="ate">Até</label><input id="ate" type="date"></div>
+      </div>
+      <p class="ajuda" id="txtPer" style="margin:2px 0 0"></p>
+    </div>
+    <div id="res"><div class="carregando">Carregando…</div></div>`);
+  const g = (x) => m.querySelector(x);
+
+  const desenharFiltros = () => {
+    g('#selCli span').textContent = st.cliente ? st.cliente.nome : 'Todos os clientes';
+    g('#todos').hidden = !st.cliente;
+    m.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b.dataset.p === st.periodo));
+    g('#pers').hidden = st.periodo !== 'personalizado';
+    if (st.periodo !== 'personalizado') [st.de, st.ate] = periodoDe(st.periodo);
+    g('#de').value = st.de; g('#ate').value = st.ate;
+    g('#txtPer').textContent = `Ordens finalizadas de ${dataLocal(st.de)} a ${dataLocal(st.ate)} (horário de Brasília)`;
+  };
+  const atualizarUrl = () => {
+    const q = new URLSearchParams({ periodo: st.periodo });
+    if (st.cliente) q.set('cliente', st.cliente.id);
+    if (st.periodo === 'personalizado') { q.set('de', st.de); q.set('ate', st.ate); }
+    history.replaceState(null, '', '#/relatorios?' + q);
+    rotaAnterior = location.hash;
+  };
+
+  async function carregar() {
+    desenharFiltros(); atualizarUrl();
+    if (!st.de || !st.ate) return (g('#res').innerHTML = '<div class="card vazio">Escolha as datas do período.</div>');
+    if (st.de > st.ate) return (g('#res').innerHTML = '<div class="card vazio">A data inicial é maior que a final.</div>');
+    g('#res').innerHTML = '<div class="carregando">Carregando…</div>';
+    const qs = new URLSearchParams({ de: st.de, ate: st.ate });
+    if (st.cliente) qs.set('cliente_id', st.cliente.id);
+    try { st.dados = await api('/relatorios?' + qs); } catch (e) { g('#res').innerHTML = `<div class="card vazio">${esc(e.message)}</div>`; return; }
+    st.sel = new Set(st.dados.grupos.flatMap((gr) => gr.ordens.map((o) => o.id)));
+    desenhar();
+  }
+
+  const ordensSel = () => st.dados.grupos.flatMap((gr) => gr.ordens).filter((o) => st.sel.has(o.id));
+
+  function desenhar() {
+    const d = st.dados;
+    const um = !!st.cliente;
+    const linha = (o) => `<li class="linha-rel">
+      ${um ? `<label class="marca"><input type="checkbox" data-sel="${o.id}" ${st.sel.has(o.id) ? 'checked' : ''} aria-label="Incluir OS ${o.numero}"></label>` : ''}
+      <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${data(o.finalizada_em)}</b>
+        <span>${esc(o.modelo)} — ${esc(formatarPlaca(o.placa))}</span>
+        <span>Peças ${moeda(o.total_pecas)} · Mão de obra ${moeda(o.total_mao_obra)}</span></div>
+        <div class="d">${moeda(o.total)}<div><span class="selo ${o.pagamento_status}">${PAG[o.pagamento_status]}${o.recebido_em ? ' ' + dataLocal(o.recebido_em).slice(0, 5) : ''}</span></div></div></a></li>`;
+
+    const grupos = d.grupos.map((gr) => `<div class="card">
+      <h2><span>${esc(gr.nome)}</span>${um ? '' : `<a class="btn peq" href="#/relatorios?cliente=${gr.cliente_id}&periodo=${st.periodo}${st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : ''}">Fechamento ›</a>`}</h2>
+      <ul class="lista">${gr.ordens.map(linha).join('')}</ul>
+      ${um ? '' : `<div class="totais sub"><div><span>${gr.resumo.quantidade} OS · executado</span><b>${moeda(gr.resumo.total)}</b></div>
+        <div><span>Recebido</span><span>${moeda(gr.resumo.recebido)}</span></div><div><span>Pendente</span><span>${moeda(gr.resumo.pendente)}</span></div></div>`}
+    </div>`).join('');
+
+    const sel = um ? ordensSel() : [];
+    const rs = resumoDe(sel);
+    const selPend = sel.filter((o) => o.pagamento_status === 'pendente');
+    g('#res').innerHTML = `
+      <div class="card"><h2>${um ? esc(st.cliente.nome) : 'Todos os clientes'} <small class="muted">${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</small></h2>
+        <div class="grupo" style="margin-top:0">Serviços executados no período</div>
+        ${htmlResumo(d.resumo)}
+        ${d.pendente_todas_as_datas?.quantidade ? `<div class="aviso amarelo" style="margin:12px 0 0">Finalizados e não pagos (todas as datas): <b>${moeda(d.pendente_todas_as_datas.total)}</b> em ${d.pendente_todas_as_datas.quantidade} OS</div>` : ''}
+        ${d.truncado ? '<div class="aviso amarelo" style="margin:12px 0 0">Muitas ordens no período: mostrando as primeiras 1.000. Reduza o período.</div>' : ''}
+      </div>
+      ${d.grupos.length ? grupos : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>'}
+      ${um && d.grupos.length ? `<div class="card barra-sel">
+        <h2>Fechamento <small class="muted">${sel.length} de ${d.resumo.quantidade} selecionadas</small></h2>
+        <div class="totais"><div><span>Total selecionado</span><b>${moeda(rs.total)}</b></div><div><span>A receber nas selecionadas</span><span>${moeda(rs.pendente)}</span></div></div>
+        <div class="botoes" style="margin-top:12px">
+          <button class="btn peq" id="tudo">Selecionar todas</button><button class="btn peq" id="nada">Limpar seleção</button>
+          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Registrar recebimento (${selPend.length})</button>
+          <button class="btn" id="pdf" ${sel.length ? '' : 'disabled'}>${I.pdf} Gerar PDF</button>
+          <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>Enviar por e-mail</button>
+        </div>
+        <div id="envios"></div>
+      </div>` : ''}
+      ${d.em_andamento.quantidade ? `<div class="card"><h2>Em andamento <small class="muted">não somadas</small></h2>
+        <p class="muted" style="margin:0 0 6px">${d.em_andamento.quantidade === 1 ? '1 OS ainda aberta' : d.em_andamento.quantidade + ' OS ainda abertas'} · total parcial ${moeda(d.em_andamento.total_parcial)}</p>
+        <ul class="lista">${d.em_andamento.ordens.slice(0, 20).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b>
+          <span>${um ? '' : esc(o.cliente) + ' · '}aberta em ${data(o.criado_em)}</span></div><div class="d">${moeda(o.total)}<div><span class="selo aberta">Em andamento</span></div></div></a></li>`).join('')}</ul></div>` : ''}
+      ${!um && d.grupos.length ? `<button class="btn primario bloco" id="pdf">${I.pdf} Gerar PDF do relatório geral</button>` : ''}`;
+
+    m.querySelectorAll('[data-sel]').forEach((cb) => cb.addEventListener('change', () => {
+      const idOs = Number(cb.dataset.sel);
+      if (cb.checked) st.sel.add(idOs); else st.sel.delete(idOs);
+      desenhar();
+    }));
+    g('#tudo')?.addEventListener('click', () => { st.sel = new Set(d.grupos.flatMap((gr) => gr.ordens.map((o) => o.id))); desenhar(); });
+    g('#nada')?.addEventListener('click', () => { st.sel = new Set(); desenhar(); });
+    g('#receber')?.addEventListener('click', receberSelecionadas);
+    g('#pdf')?.addEventListener('click', () => gerarPdfRelatorio(true));
+    g('#email')?.addEventListener('click', enviarEmail);
+    if (um) carregarEnvios();
+  }
+
+  async function carregarEnvios() {
+    try {
+      const lista = await api(`/relatorios/envios?cliente_id=${st.cliente.id}`);
+      const el = g('#envios'); if (!el || !lista.length) return;
+      el.innerHTML = `<div class="grupo">Últimos envios por e-mail</div><ul class="lista">${lista.slice(0, 5).map((e) => `<li><div class="linha" style="cursor:default"><div class="p">
+        <b>${dataHora(e.criado_em)} → ${esc(e.destinatario)}</b><span>${dataLocal(e.periodo_de)} a ${dataLocal(e.periodo_ate)}${e.erro ? ' · ' + esc(e.erro) : ''}</span></div>
+        <div class="d"><span class="selo ${e.resultado === 'enviado' ? 'recebido' : 'cancelada'}">${e.resultado === 'enviado' ? 'Enviado' : 'Falhou'}</span></div></div></li>`).join('')}</ul>`;
+    } catch { /* lista de envios é só informativa */ }
+  }
+
+  async function receberSelecionadas() {
+    const pend = ordensSel().filter((o) => o.pagamento_status === 'pendente');
+    if (!pend.length) return;
+    const total = pend.reduce((s2, o) => s2 + o.total, 0);
+    const lista = `<ul style="margin:6px 0 0;padding-left:18px">${pend.map((o) => `<li>OS #${num4(o.numero)} — ${esc(o.modelo)} — ${moeda(o.total)}</li>`).join('')}</ul>`;
+    const dataRec = await pedirDataRecebimento(`<b>${esc(st.cliente.nome)}</b> · ${pend.length} OS${lista}`, total);
+    if (!dataRec) return;
+    try {
+      const r = await api('/recebimentos', { method: 'POST', body: { cliente_id: st.cliente.id, os_ids: pend.map((o) => o.id), data: dataRec } });
+      toast(`${r.quantidade} OS marcadas como recebidas (${moeda(r.total)})`, 'ok');
+      carregar();
+    } catch (e) { erroTela(e); if (e.dados?.codigo === 'conflito') carregar(); }
+  }
+
+  /** Monta e gera o PDF (selecionadas no fechamento de um cliente; tudo no relatório geral). */
+  async function montarPdf() {
+    const d = st.dados;
+    const grupos = st.cliente
+      ? d.grupos.map((gr) => ({ ...gr, ordens: gr.ordens.filter((o) => st.sel.has(o.id)) })).filter((gr) => gr.ordens.length)
+      : d.grupos;
+    grupos.forEach((gr) => (gr.resumo = resumoDe(gr.ordens)));
+    const { gerarRelatorioPDF } = await import('./pdf.js');
+    return gerarRelatorioPDF({ oficina: d.oficina, cliente: st.cliente ? d.cliente : null, periodo: d.periodo, grupos, resumo: resumoDe(grupos.flatMap((gr) => gr.ordens)) });
+  }
+
+  async function gerarPdfRelatorio() {
+    toast('Gerando PDF…');
+    try {
+      const r = await montarPdf();
+      const url = URL.createObjectURL(r.blob);
+      const a = Object.assign(document.createElement('a'), { href: url, download: r.nome });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast(`PDF gerado (${Math.round(r.blob.size / 1024)} KB)`, 'ok');
+    } catch (e) { toast(e.message || 'Falha ao gerar PDF', 'erro'); }
+  }
+
+  async function enviarEmail() {
+    const d = st.dados;
+    if (!d.cliente.email) {
+      const ok = await confirmar('Cliente sem e-mail', 'É necessário cadastrar o e-mail do cliente antes do envio.', 'Cadastrar e-mail');
+      if (!ok) return;
+      const c = await api(`/clientes/${st.cliente.id}`);
+      if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); carregar(); }
+      return;
+    }
+    if (!d.email_configurado) {
+      return confirmar('Envio de e-mail não configurado', 'O envio automático ainda não foi ativado pela BRAWIX (provedor de e-mail e remetente). Enquanto isso, use "Gerar PDF".', 'Entendi');
+    }
+    const sel = ordensSel();
+    const rs = resumoDe(sel);
+    const ok = await confirmar('Enviar relatório por e-mail?', `
+      <dl class="dados"><dt>Para</dt><dd>${esc(d.cliente.email)}</dd>
+      <dt>Assunto</dt><dd>Relatório de serviços executados — ${esc(d.cliente.nome)}</dd>
+      <dt>Período</dt><dd>${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</dd>
+      <dt>Conteúdo</dt><dd>${sel.length} OS · ${moeda(rs.total)} (pendente ${moeda(rs.pendente)})</dd></dl>
+      <p class="ajuda">Confira o endereço. O PDF será gerado e anexado.</p>`, 'Enviar e-mail', 'azul');
+    if (!ok) return;
+    try {
+      toast('Gerando PDF…');
+      const r = await montarPdf();
+      const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(r.blob); });
+      estado('Enviando…');
+      const resp = await api('/relatorios/email', { method: 'POST', body: {
+        cliente_id: st.cliente.id, de: d.periodo.de, ate: d.periodo.ate, os_ids: sel.map((o) => o.id),
+        destinatario: d.cliente.email, pdf_base64: b64, nome_arquivo: r.nome,
+      } });
+      estado('Enviado ✓', 'ok');
+      toast(`E-mail enviado para ${resp.destinatario}`, 'ok');
+      carregarEnvios();
+    } catch (e) { erroTela(e); carregarEnvios(); }
+  }
+
+  g('#selCli').onclick = async () => { const c = await escolherCliente(); if (c) { st.cliente = c; carregar(); } };
+  g('#todos').onclick = () => { st.cliente = null; carregar(); };
+  m.querySelectorAll('.chip').forEach((b) => (b.onclick = () => {
+    st.periodo = b.dataset.p;
+    if (st.periodo === 'personalizado' && (!st.de || !st.ate)) [st.de, st.ate] = periodoDe('mes');
+    carregar();
+  }));
+  ['#de', '#ate'].forEach((x) => g(x).addEventListener('change', () => { st.de = g('#de').value; st.ate = g('#ate').value; carregar(); }));
+  await carregar();
+}
+
 // ---------- roteador ----------
 let rotaAnterior = location.hash;
 async function rotear() {
@@ -1049,6 +1350,7 @@ async function rotear() {
     if (p[0] === 'os' && !p[1]) return await telaListaOS(params);
     if (p[0] === 'os' && p[1] === 'nova') return await telaNovaOS(params);
     if (p[0] === 'os') return await telaOS(Number(p[1]));
+    if (p[0] === 'relatorios') return await telaRelatorios(params);
     if (p[0] === 'config') return await telaConfig();
     if (p[0] === 'admin') return await telaAdmin();
     location.hash = '#/';

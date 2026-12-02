@@ -17,6 +17,7 @@ src/                     API (Cloudflare Worker, TypeScript)
   cadastros.ts           configurações, clientes, veículos, peças/serviços
   documentos.ts          orçamentos e ordens de serviço (snapshots, versões)
   admin.ts               área do administrador BRAWIX
+  relatorios.ts          relatórios, fechamento por cliente e envio por e-mail (etapa 2)
   http.ts                utilitários (validação, paginação, histórico)
 public/                  interface (servida como arquivos estáticos)
   index.html, app.css
@@ -27,9 +28,12 @@ public/                  interface (servida como arquivos estáticos)
   vendor/                jsPDF, AutoTable, qrcode-generator (MIT)
   manifest.webmanifest, sw.js, icons/   PWA instalável
 migrations/0001_inicial.sql   estrutura do banco
+migrations/0002_pagamentos_relatorios.sql   etapa 2 (preserva todos os dados)
 scripts/usuario.mjs      cria/redefine usuário pelo terminal (admin e recuperação)
 scripts/backup.mjs       exporta o banco remoto para .sql
 tests/api.test.mjs       43 testes da API
+tests/etapa2.test.mjs    22 testes da etapa 2 (pagamentos, relatórios, e-mail)
+tests/mock-email.mjs     provedor de e-mail FALSO para testes locais
 tests/ui_test.py         teste de interface (iPhone, Android e computador) + PDFs
 tests/rodar.sh           recria banco local, sobe o servidor e roda tudo
 ```
@@ -46,6 +50,7 @@ clientes ──< ordens_servico >── veiculos      ordens_servico ──< os_
 orcamentos ──(0..1)── ordens_servico          (orcamento_id UNIQUE: impede conversão duplicada)
 catalogo (peças e serviços reutilizáveis)     config (dados da oficina, valor da hora, Pix)
 historico (auditoria)                          tentativas_login (limite de tentativas)
+envios_email (registro de cada envio de relatório: data, destinatário, resultado — sem o PDF)
 ```
 
 - **Dinheiro em centavos inteiros.** A quantidade de peças fica em milésimos (1,5 = 1500) e as horas em centésimos (0,5 h = 50), então os cálculos não têm erro de arredondamento.
@@ -54,6 +59,12 @@ historico (auditoria)                          tentativas_login (limite de tenta
 - **Concorrência:** orçamentos e OS têm `versao`. Uma gravação feita com versão antiga (por exemplo, de outro aparelho) é recusada com o aviso "alterado em outro aparelho", e nada é sobrescrito. As gravações em lote usam uma marca aleatória (`trava`), então o lote inteiro vale ou nada vale.
 - **Lançamentos de OS não são apagados.** A remoção é lógica (`removido_em`). Alterações e remoções ficam no `historico` com os valores anteriores.
 - **Numeração automática e exclusiva** (UNIQUE) e separada para orçamentos e OS.
+
+### Etapa 2 — alterações no banco (`0002_pagamentos_relatorios.sql`)
+
+- `ordens_servico`: novo estado do serviço **Cancelada** e estado de pagamento independente: `pagamento_status` (**pendente**/**recebido**) + `recebido_em`; `cancelada_em`. Como o SQLite não altera restrições CHECK, a tabela é recriada copiando todas as linhas (mesmos ids, números, totais e snapshots); `os_itens` é copiada e recriada junto, para nenhuma chave estrangeira ficar inválida. **Testado com dados reais da etapa 1: mesmas contagens, mesmos totais e verificação de chaves estrangeiras sem erros.** Todas as OS existentes ficam com pagamento *pendente*.
+- `clientes.email` (opcional) e tabela `envios_email`.
+- Índices novos para relatório por data de finalização e por situação de pagamento.
 
 ## 3. Funcionalidades implementadas
 
@@ -114,9 +125,18 @@ historico (auditoria)                          tentativas_login (limite de tenta
 - Se o aparelho não suportar, o PDF é baixado e a conversa do cliente é aberta para anexar à mão.
 - A mensagem padrão é a do pedido. Na OS finalizada ela inclui o valor total.
 
+**Relatórios e cobranças (etapa 2)** — nova opção na tela inicial, que mostra discretamente o total a receber.
+- **Serviço e pagamento separados:** finalizar encerra o serviço e deixa o pagamento *pendente*. Na OS finalizada: "Marcar como recebida" (com data do recebimento, padrão hoje, sem data futura) e "Desfazer recebimento" (fica no histórico). OS em andamento pode ser **cancelada** (com motivo) e sai dos relatórios.
+- **Filtros:** cliente (ou todos), Hoje, Últimos 7 dias, Últimos 30 dias, Esta semana (segunda a hoje), Este mês, Período personalizado — sempre pela **data de finalização**, no horário de Brasília.
+- **Resultado:** cada OS com número, data de finalização, veículo, placa, peças, mão de obra, total e situação do pagamento (abre a OS ao tocar). Resumo: quantidade, total executado, recebido e pendente — só das OS do filtro. Em "todos os clientes", agrupa por cliente com subtotais e total geral.
+- **Separação clara:** *executadas no período* (somadas), *em andamento* (lista à parte, **não somada**) e *finalizadas e não pagas de todas as datas* (aviso de quanto ainda há a receber).
+- **Fechamento por cliente:** marcar quais OS entram (todas vêm marcadas), ver total e pendente das selecionadas, **registrar recebimento conjunto** (tudo ou nada; recusa OS de outro cliente, já recebidas ou não finalizadas), **gerar PDF** e **enviar por e-mail**. O fechamento só consolida: não altera, apaga ou duplica OS.
+- **PDF do relatório:** oficina e contato, cliente, período, tabela das OS (veículo, placa, valores, pagamento), totais de peças, mão de obra, geral, recebido e pendente. Gerado no navegador, sem imagens.
+- **E-mail pelo backend (Resend):** confirma o destinatário (precisa ser o e-mail cadastrado do cliente), gera o PDF, o Worker envia com o PDF anexado, assunto e texto pedidos. "Enviado" só aparece quando o provedor devolve a aceitação (id da mensagem). Cada tentativa fica registrada (data, destinatário, período, OS, resultado, erro). Sem e-mail cadastrado, o sistema pede o cadastro. Limite de 50 envios/dia no sistema para proteger a cota gratuita.
+
 ## 4. Resultado dos testes
 
-`tests/rodar.sh` roda os 43 testes da API e o teste de interface. **Resultado: 43 de 43 testes da API passaram, e o teste de interface terminou sem nenhum erro de JavaScript.**
+`tests/rodar.sh` roda os 43 testes da API, os 22 testes da etapa 2 e o teste de interface. **Resultado: 43 de 43 e 22 de 22 testes passaram, e o teste de interface terminou sem nenhum erro de JavaScript.**
 
 | Área | O que foi testado |
 |---|---|
@@ -126,6 +146,7 @@ historico (auditoria)                          tentativas_login (limite de tenta
 | Orçamentos | cálculos em centavos (peça fracionada, mão de obra fixa e por hora), veículo de outro cliente recusado, valores inválidos, edição de rascunho, conflito de versão sem perda de itens, numeração, emissão com snapshot (mudar cliente, veículo ou oficina depois não altera o documento), bloqueio de edição, duplicar, excluir rascunho, filtro por período e pesquisa, cancelamento |
 | OS | conversão sem duplicar, conversão de rascunho, abertura direta, horas (2 h + 0,5 h × R$ 100 = R$ 250), três OS simultâneas, sair e retomar, novo apontamento preservando o anterior, conflito entre dois aparelhos sem lançamento duplicado, editar e remover com histórico, finalização com snapshot e Pix, bloqueios, reabertura só pelo admin, pesquisa |
 | Interface | fluxo completo no iPhone (390 px), Android (360 px) e computador (1366 px): login → orçamento com veículo novo no meio → item do catálogo → mão de obra por hora → emitir → PDF → converter → lançar horas → sair e voltar → finalizar com resumo → Pix → WhatsApp → alerta de duplicidade |
+| Etapa 2 | finalizar sem receber; OS em andamento não recebe; recebimento individual (data, sem futura, sem duplicar) e desfazer; admin não reabre OS recebida; cancelamento com motivo (fora dos relatórios); relatório por semana, 30 dias, período personalizado e período vazio/invertido; mensal de todos os clientes agrupado com totais por cliente e geral; em andamento separado e não somado; pendente de todas as datas; recebimento conjunto (recusa outro cliente/já recebida/em andamento sem alterar nada; sucesso com 3 OS); itens e snapshots preservados; e-mail: validação do endereço, cliente sem e-mail, destinatário diferente, OS de outro cliente/fora do período, anexo que não é PDF, envio aceito (conferido no provedor falso: destinatário, assunto, texto, chave e anexo `%PDF-`), falha do provedor registrada; interface: fechamento, desmarcar OS, PDF, e-mail, recebimento conjunto, aviso de cadastro de e-mail |
 | Pix | CRC conferido com o exemplo oficial do BCB (`1D3D`). O QR do PDF foi lido por um decodificador (OpenCV) e devolveu exatamente o Copia e Cola gerado |
 
 > Os testes rodaram no Chrome com tela de iPhone e de Android. Ainda falta conferir em um iPhone e um Android **físicos**, principalmente o compartilhamento de arquivo com o WhatsApp, antes de entregar.
@@ -139,6 +160,8 @@ Medido nos arquivos baixados pelo teste de interface:
 | Orçamento (2 itens + observação) | 1 | **4,5 KB** |
 | OS finalizada com QR Code Pix | 1 | **9,4 KB** |
 | Orçamento grande (60 itens + observação longa) | 3 | **11,0 KB** |
+| Relatório geral (2 clientes, 6 OS) | 1 | **5,9 KB** |
+| Fechamento de um cliente (4 OS) | 1 | **5,3 KB** |
 
 Os PDFs não têm imagens (`pdfimages` não lista nenhuma), usam texto selecionável, fonte padrão Helvetica e compressão ligada. O QR Code é desenhado com retângulos vetoriais. Os PDFs são gerados só quando pedidos e nunca são armazenados no banco nem no R2.
 
@@ -184,12 +207,23 @@ npm run deploy
 
 Depois de publicar, entre com o usuário da oficina, abra **Configurações** e preencha nome, responsável, endereço, telefone, valor da hora e Pix. Para instalar no celular: no iPhone (Safari), Compartilhar → Adicionar à Tela de Início; no Android (Chrome), menu → Instalar app.
 
-**Ambiente local de demonstração** (com dados fictícios: MS Mecânica, BR Veículos, João Pereira, Voyage, Corsa, Uno, Gol…):
+**Ambiente local de demonstração** (com dados fictícios: MS Mecânica, BR Veículos, João Pereira, Voyage, Corsa, Uno, Gol…; o script cria um `.dev.vars` apontando o e-mail para o provedor falso local):
 
 ```bash
 ./tests/rodar.sh      # cria o banco local, usuários de teste e dados de demonstração
 npm run dev           # http://127.0.0.1:8787  ·  mecanico / Oficina@2026  ·  brawix / Brawix@2026
 ```
+
+### Ativar o envio de relatórios por e-mail (Resend — plano gratuito: 3.000 e-mails/mês, até 100/dia)
+
+1. Criar conta em resend.com (plano Free, sem cartão) e adicionar o domínio remetente (ex.: `brawix.com.br` ou o domínio da oficina). Cadastrar no DNS os registros SPF/DKIM indicados e aguardar o status **Verified**.
+2. Criar uma API key com permissão só de envio e guardá-la como segredo:
+   ```bash
+   npx wrangler secret put RESEND_API_KEY
+   ```
+3. Em `wrangler.jsonc`, preencher `"EMAIL_REMETENTE": "MS Mecânica <relatorios@dominio-verificado.com.br>"` e publicar (`npm run deploy`).
+
+Enquanto isso não for feito, o botão "Enviar por e-mail" avisa que o envio não está configurado e o resto funciona normalmente. Nada é contratado automaticamente: ao atingir a cota gratuita, o Resend apenas para de enviar.
 
 ## 8. Backup
 
@@ -219,6 +253,7 @@ npx wrangler d1 execute sistema-mecanica-restaurado --remote --file=backups/ofic
 - **Next.js + OpenNext não foi usado** (aprovado): Worker com TypeScript e interface sem framework deixam o projeto menor, mais rápido e com menos manutenção. Tailwind foi substituído por um CSS próprio pequeno.
 - **"QR Code Pix dinâmico":** o Pix dinâmico de verdade depende de um banco ou PSP via API (com custo). O sistema gera o **QR estático com valor fixo** e marca de uso único, que é o que dá para gerar localmente e de graça. O cliente paga normalmente pelo app do banco, e o valor já vem preenchido.
 - **Sem confirmação automática de pagamento**, como pedido: o mecânico confere o recebimento no banco.
+- **Relatório por e-mail:** o destinatário precisa ser o e-mail **cadastrado** do cliente (se mudou, atualiza-se o cadastro antes) — evita enviar dados de um cliente para endereço errado.
 - **Logo:** seguindo o pedido, a interface e os PDFs não têm logo. A logo da oficina foi usada só como **ícone do app** instalado no celular.
 
 ---

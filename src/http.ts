@@ -1,6 +1,9 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  RESEND_API_KEY?: string;   // segredo: npx wrangler secret put RESEND_API_KEY
+  EMAIL_REMETENTE?: string;  // ex.: "MS Mecânica <relatorios@dominio-verificado.com.br>"
+  EMAIL_API_URL?: string;    // opcional (testes); padrão https://api.resend.com/emails
 }
 
 export interface Usuario {
@@ -31,9 +34,9 @@ export const json = (data: unknown, status = 200, headers: Record<string, string
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 
-export async function corpo<T = Record<string, unknown>>(req: Request): Promise<T> {
+export async function corpo<T = Record<string, unknown>>(req: Request, max = 200_000): Promise<T> {
   const tam = Number(req.headers.get('content-length') || 0);
-  if (tam > 200_000) throw new HttpError(413, 'Dados muito grandes');
+  if (tam > max) throw new HttpError(413, 'Dados muito grandes');
   try {
     return (await req.json()) as T;
   } catch {
@@ -100,3 +103,10 @@ export function registrar(env: Env, entidade: string, entidadeId: number | null,
 
 export const conflito = () =>
   new HttpError(409, 'Este registro foi alterado em outro aparelho. Recarregue a tela para ver a versão atual.', { codigo: 'conflito' });
+
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export function email(v: unknown, nome = 'E-mail'): string | null {
+  const e = texto(v, 120)?.toLowerCase() ?? null;
+  if (e && !EMAIL_RE.test(e)) throw new HttpError(400, `${nome} inválido`);
+  return e;
+}

@@ -37,6 +37,7 @@ const dataHoraBR = (s) => {
   const d = new Date(String(s).replace(' ', 'T') + 'Z');
   return d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 };
+const num4 = (n) => String(n).padStart(4, '0');
 const qtdTxt = (mil) => escalaParaTexto(mil, 1000);
 const horasTxt = (cent) => escalaParaTexto(cent, 100) + ' h';
 const docTxt = (d) => {
@@ -226,3 +227,109 @@ export async function gerarPDF(tipo, d) {
 
 /** Baixa as bibliotecas antecipadamente (o compartilhamento fica mais rápido). */
 export function preCarregar() { return bibliotecas().catch(() => {}); }
+
+/**
+ * Relatório consolidado de serviços executados (fechamento por cliente ou geral).
+ * @param {{oficina:object, cliente:object|null, periodo:{de:string,ate:string}, grupos:Array, resumo:object}} r
+ */
+export async function gerarRelatorioPDF(r) {
+  const jsPDF = await bibliotecas();
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+  pdf.setProperties({ title: '', creator: 'BRAWIX', author: r.oficina.nome });
+  const L = 16, R = 194, W = R - L;
+  const of = r.oficina;
+  const dataISO = (s) => s.split('-').reverse().join('/');
+  const titulo = 'RELATÓRIO DE SERVIÇOS';
+
+  // cabeçalho
+  let y = 22;
+  pdf.setFont('helvetica', 'bold').setFontSize(20).setTextColor(...AZUL).text(titulo, L, y);
+  y += 10;
+  pdf.setFontSize(13).setTextColor(20).text(of.nome, L, y);
+  pdf.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...CINZA);
+  pdf.text(`Emitido em ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`, R, y, { align: 'right' });
+  const contato = [of.responsavel, of.endereco, [of.telefone ? formatarTelefone(of.telefone) : null, of.documento ? docTxt(of.documento) : null].filter(Boolean).join(' · ')].filter(Boolean);
+  for (const c of contato) { y += 5; pdf.text(pdf.splitTextToSize(c, 150)[0], L, y); }
+  y += 5;
+  pdf.setDrawColor(...AZUL).setLineWidth(0.6).line(L, y, R, y);
+
+  y += 9;
+  pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(20).text(r.cliente ? 'CLIENTE' : 'CLIENTES', L, y);
+  pdf.setFont('helvetica', 'normal');
+  const pares = r.cliente
+    ? [['Cliente', r.cliente.nome], ['Telefone', formatarTelefone(r.cliente.telefone)], ['Período', `${dataISO(r.periodo.de)} a ${dataISO(r.periodo.ate)}`], ['E-mail', r.cliente.email || '—']]
+    : [['Clientes', 'Todos'], ['Período', `${dataISO(r.periodo.de)} a ${dataISO(r.periodo.ate)}`]];
+  pares.forEach(([k, v], i) => {
+    const x = i % 2 ? L + W / 2 : L, yy = y + 6 + Math.floor(i / 2) * 5.5;
+    pdf.setTextColor(...CINZA).text(`${k}:`, x, yy);
+    pdf.setTextColor(20).text(String(v), x + 19, yy);
+  });
+  y += 6 + Math.ceil(pares.length / 2) * 5.5 + 3;
+  pdf.setFont('helvetica', 'italic').setFontSize(8.5).setTextColor(...CINZA)
+    .text('Ordens de serviço finalizadas no período (data de finalização, horário de Brasília).', L, y);
+  y += 4;
+
+  const estilo = {
+    theme: 'plain',
+    margin: { left: L, right: 210 - R, top: 18, bottom: 18 },
+    styles: { font: 'helvetica', fontSize: 8.8, cellPadding: { top: 2, bottom: 2, left: 2, right: 2 }, textColor: 20, overflow: 'linebreak', lineColor: LINHA },
+    headStyles: { fillColor: AZUL, textColor: 255, fontStyle: 'bold' },
+    bodyStyles: { lineWidth: { bottom: 0.2 } },
+    footStyles: { fillColor: [242, 245, 249], textColor: 20, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 13 }, 1: { cellWidth: 23 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 19 }, 4: { halign: 'right', cellWidth: 21 }, 5: { halign: 'right', cellWidth: 24 }, 6: { halign: 'right', cellWidth: 23 }, 7: { halign: 'center', cellWidth: 21 } },
+    rowPageBreak: 'avoid',
+    showHead: 'everyPage',
+    didParseCell: (c) => { if (c.section !== 'body') c.cell.styles.halign = ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'center'][c.column.index]; },
+  };
+  const cab = [['OS', 'Finalização', 'Veículo', 'Placa', 'Peças', 'Mão de obra', 'Total', 'Pagamento']];
+  for (const g of r.grupos) {
+    if (!r.cliente) {
+      if (y > 262) { pdf.addPage(); y = 20; }
+      pdf.setFont('helvetica', 'bold').setFontSize(10.5).setTextColor(...AZUL).text(g.nome, L, y + 5);
+      y += 7;
+    } else y += 2;
+    pdf.autoTable({
+      ...estilo, startY: y, head: cab,
+      body: g.ordens.map((o) => [
+        num4(o.numero), dataBR(o.finalizada_em), o.modelo, formatarPlaca(o.placa),
+        moeda(o.total_pecas), moeda(o.total_mao_obra), moeda(o.total),
+        o.pagamento_status === 'recebido' ? 'Recebido' : 'Pendente',
+      ]),
+      foot: [[{ content: `${g.ordens.length} OS`, colSpan: 4 }, moeda(g.resumo.total_pecas), moeda(g.resumo.total_mao_obra), moeda(g.resumo.total), '']],
+      showFoot: 'lastPage',
+    });
+    y = pdf.lastAutoTable.finalY + 2;
+    if (!r.cliente) {
+      pdf.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(...CINZA)
+        .text(`Recebido ${moeda(g.resumo.recebido)}  ·  Pendente ${moeda(g.resumo.pendente)}`, R, y + 3, { align: 'right' });
+      y += 8;
+    }
+  }
+
+  // resumo consolidado
+  y += 6;
+  if (y > 240) { pdf.addPage(); y = 20; }
+  const xR = R - 86;
+  const linhaTot = (rot, val, yy, cor = 20) => { pdf.setTextColor(...CINZA).text(rot, xR, yy); pdf.setTextColor(...(Array.isArray(cor) ? cor : [cor, cor, cor])).text(val, R, yy, { align: 'right' }); };
+  pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(20).text('RESUMO', xR, y);
+  pdf.setFont('helvetica', 'normal').setFontSize(10);
+  linhaTot('Ordens de serviço', String(r.resumo.quantidade), y + 6);
+  linhaTot('Total das peças', moeda(r.resumo.total_pecas), y + 11.5);
+  linhaTot('Total da mão de obra', moeda(r.resumo.total_mao_obra), y + 17);
+  pdf.setDrawColor(...LINHA).setLineWidth(0.3).line(xR, y + 20, R, y + 20);
+  pdf.setFont('helvetica', 'bold').setFontSize(12).setTextColor(20).text('TOTAL GERAL', xR, y + 27);
+  pdf.setTextColor(...AZUL).setFontSize(14).text(moeda(r.resumo.total), R, y + 27, { align: 'right' });
+  pdf.setFont('helvetica', 'normal').setFontSize(10);
+  linhaTot('Total recebido', moeda(r.resumo.recebido), y + 34, [21, 128, 61]);
+  pdf.setFont('helvetica', 'bold');
+  linhaTot('Total pendente', moeda(r.resumo.pendente), y + 40, [161, 92, 7]);
+
+  const paginas = pdf.getNumberOfPages();
+  for (let p = 1; p <= paginas; p++) {
+    pdf.setPage(p);
+    pdf.setFont('helvetica', 'italic').setFontSize(9).setTextColor(...CINZA).text('Agradecemos pela preferência.', 105, 287, { align: 'center' });
+    if (paginas > 1) pdf.setFont('helvetica', 'normal').setFontSize(8).text(`página ${p} de ${paginas}`, R, 287, { align: 'right' });
+  }
+  const base = r.cliente ? String(r.cliente.nome).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : 'todos-clientes';
+  return { blob: pdf.output('blob'), nome: `Relatorio-${base}-${r.periodo.de}_a_${r.periodo.ate}.pdf` };
+}

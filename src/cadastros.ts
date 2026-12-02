@@ -1,4 +1,4 @@
-import { Ctx, Env, HttpError, corpo, id, json, paginacao, registrar, texto } from './http';
+import { Ctx, Env, HttpError, corpo, email, id, json, paginacao, registrar, texto } from './http';
 import {
   normalizarChavePix, normalizarPlaca, normalizarTelefone, paraCentavos, placaValida, textoBusca, textoPix,
   cpfValido, cnpjValido,
@@ -89,11 +89,16 @@ export async function putConfig(c: Ctx) {
 
 // ---------------- tela inicial ----------------
 export async function inicio(c: Ctx) {
-  const [cfg, abertas] = await Promise.all([
+  const [cfg, abertas, pend] = await Promise.all([
     c.env.DB.prepare(`SELECT valor FROM config WHERE chave = 'oficina_nome'`).first<{ valor: string }>(),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ordens_servico WHERE status = 'aberta'`).first<{ n: number }>(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS total FROM ordens_servico WHERE status = 'finalizada' AND pagamento_status = 'pendente'`)
+      .first<{ n: number; total: number }>(),
   ]);
-  return json({ oficina_nome: cfg?.valor || 'Oficina', os_abertas: abertas?.n ?? 0, usuario: c.user });
+  return json({
+    oficina_nome: cfg?.valor || 'Oficina', os_abertas: abertas?.n ?? 0,
+    a_receber: { quantidade: pend?.n ?? 0, total: pend?.total ?? 0 }, usuario: c.user,
+  });
 }
 
 // ---------------- clientes ----------------
@@ -101,7 +106,7 @@ function dadosCliente(b: Record<string, unknown>) {
   const nome = texto(b.nome, 120, true, 'Nome do cliente')!.replace(/\s+/g, ' ');
   const tel = normalizarTelefone(b.telefone as string);
   if (!tel) throw new HttpError(400, 'Telefone/WhatsApp inválido. Informe DDD + número, ex.: (51) 99999-1234');
-  return { nome, nome_busca: textoBusca(nome), telefone: tel };
+  return { nome, nome_busca: textoBusca(nome), telefone: tel, email: email(b.email, 'E-mail do cliente') };
 }
 
 async function checarDuplicadoCliente(env: Env, d: { nome_busca: string; telefone: string }, ignorarId = 0) {
@@ -115,7 +120,7 @@ export async function listarClientes(c: Ctx) {
   const { limite, offset } = paginacao(c.url);
   const q = (c.url.searchParams.get('q') || '').trim().slice(0, 60);
   let r;
-  const campos = `c.id, c.nome, c.telefone,
+  const campos = `c.id, c.nome, c.telefone, c.email,
     (SELECT GROUP_CONCAT(v.modelo || ' ' || v.placa, ' · ') FROM veiculos v WHERE v.cliente_id = c.id) AS veiculos`;
   if (q) {
     const like = `%${textoBusca(q)}%`;
@@ -142,8 +147,8 @@ export async function criarCliente(c: Ctx) {
     const dup = await checarDuplicadoCliente(c.env, d);
     if (dup.length) throw new HttpError(409, 'Já existe cliente com este nome ou telefone.', { codigo: 'duplicado', duplicados: dup });
   }
-  const r = await c.env.DB.prepare(`INSERT INTO clientes (nome, nome_busca, telefone) VALUES (?, ?, ?) RETURNING id`)
-    .bind(d.nome, d.nome_busca, d.telefone).first<{ id: number }>();
+  const r = await c.env.DB.prepare(`INSERT INTO clientes (nome, nome_busca, telefone, email) VALUES (?, ?, ?, ?) RETURNING id`)
+    .bind(d.nome, d.nome_busca, d.telefone, d.email).first<{ id: number }>();
   return json({ id: r!.id }, 201);
 }
 
@@ -155,15 +160,15 @@ export async function editarCliente(c: Ctx) {
     const dup = await checarDuplicadoCliente(c.env, d, cid);
     if (dup.length) throw new HttpError(409, 'Já existe outro cliente com este nome ou telefone.', { codigo: 'duplicado', duplicados: dup });
   }
-  const r = await c.env.DB.prepare(`UPDATE clientes SET nome = ?, nome_busca = ?, telefone = ?, atualizado_em = datetime('now') WHERE id = ?`)
-    .bind(d.nome, d.nome_busca, d.telefone, cid).run();
+  const r = await c.env.DB.prepare(`UPDATE clientes SET nome = ?, nome_busca = ?, telefone = ?, email = ?, atualizado_em = datetime('now') WHERE id = ?`)
+    .bind(d.nome, d.nome_busca, d.telefone, d.email, cid).run();
   if (!r.meta.changes) throw new HttpError(404, 'Cliente não encontrado');
   return json({ ok: true });
 }
 
 export async function verCliente(c: Ctx) {
   const cid = id(c.params.id);
-  const cli = await c.env.DB.prepare(`SELECT id, nome, telefone, criado_em FROM clientes WHERE id = ?`).bind(cid).first();
+  const cli = await c.env.DB.prepare(`SELECT id, nome, telefone, email, criado_em FROM clientes WHERE id = ?`).bind(cid).first();
   if (!cli) throw new HttpError(404, 'Cliente não encontrado');
   const [veic, orc, os] = await Promise.all([
     c.env.DB.prepare(`SELECT id, modelo, placa FROM veiculos WHERE cliente_id = ? ORDER BY id`).bind(cid).all(),
@@ -172,7 +177,7 @@ export async function verCliente(c: Ctx) {
        WHERE o.cliente_id = ? ORDER BY o.id DESC LIMIT 20`,
     ).bind(cid).all(),
     c.env.DB.prepare(
-      `SELECT o.id, o.numero, o.status, o.total, o.criado_em, o.finalizada_em, v.modelo, v.placa FROM ordens_servico o JOIN veiculos v ON v.id = o.veiculo_id
+      `SELECT o.id, o.numero, o.status, o.pagamento_status, o.total, o.criado_em, o.finalizada_em, v.modelo, v.placa FROM ordens_servico o JOIN veiculos v ON v.id = o.veiculo_id
        WHERE o.cliente_id = ? ORDER BY o.id DESC LIMIT 20`,
     ).bind(cid).all(),
   ]);
@@ -232,7 +237,7 @@ export async function verVeiculo(c: Ctx) {
   if (!v) throw new HttpError(404, 'Veículo não encontrado');
   const [orc, os] = await Promise.all([
     c.env.DB.prepare(`SELECT id, numero, status, total, criado_em FROM orcamentos WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
-    c.env.DB.prepare(`SELECT id, numero, status, total, criado_em, finalizada_em FROM ordens_servico WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
+    c.env.DB.prepare(`SELECT id, numero, status, pagamento_status, total, criado_em, finalizada_em FROM ordens_servico WHERE veiculo_id = ? ORDER BY id DESC LIMIT 50`).bind(vid).all(),
   ]);
   return json({ ...v, orcamentos: orc.results, ordens: os.results });
 }

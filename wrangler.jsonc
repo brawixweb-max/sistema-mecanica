@@ -18,5 +18,10 @@
       "migrations_dir": "migrations"
     }
   ],
+  "vars": {
+    // Remetente do e-mail (domínio verificado no Resend). Vazio = envio por e-mail desativado.
+    // A chave fica como SEGREDO: npx wrangler secret put RESEND_API_KEY
+    "EMAIL_REMETENTE": ""
+  },
   "observability": { "enabled": true }
 }
