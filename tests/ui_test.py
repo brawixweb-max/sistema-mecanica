@@ -1,0 +1,164 @@
+"""Teste de interface ponta a ponta (Chrome headless, telas de celular e computador).
+Uso: python3 tests/ui_test.py  (servidor local rodando e dados criados por tests/api.test.mjs)
+Gera capturas em tests/saida/ e os PDFs baixados.
+"""
+import asyncio, os, sys, json
+from playwright.async_api import async_playwright
+
+BASE = os.environ.get('BASE', 'http://127.0.0.1:8787')
+OUT = os.path.join(os.path.dirname(__file__), 'saida')
+os.makedirs(OUT, exist_ok=True)
+CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
+erros = []
+resultado = {}
+
+async def shot(pg, nome, full=False):
+    await pg.wait_for_timeout(350)
+    await pg.screenshot(path=f'{OUT}/{nome}.png', full_page=full)
+
+async def ir(pg, h):
+    await pg.evaluate('h => { location.hash = h }', '#' + h)
+    await pg.wait_for_timeout(1100)
+
+async def login(pg, u, s):
+    await pg.goto(BASE + '/')
+    await pg.wait_for_selector('#login')
+    await pg.fill('#login', u); await pg.fill('#senha', s)
+    await pg.click('button:has-text("Entrar")')
+    await pg.wait_for_selector('.opcoes')
+
+async def baixar_pdf(pg, seletor, nome):
+    async with pg.expect_download() as d:
+        await pg.click(seletor)
+    dl = await d.value
+    caminho = f'{OUT}/{nome}'
+    await dl.save_as(caminho)
+    return os.path.getsize(caminho)
+
+async def celular(br, nome, w, h, ua):
+    ctx = await br.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2, is_mobile=True, has_touch=True,
+                               user_agent=ua, accept_downloads=True, locale='pt-BR', timezone_id='America/Sao_Paulo')
+    pg = await ctx.new_page()
+    pg.on('pageerror', lambda e: erros.append(f'{nome}: {e}'))
+    pg.on('response', lambda r: print('RESP', r.status, r.request.method, r.url) if '/api/' in r.url and r.request.method != 'GET' and os.environ.get('DEBUG') else None)
+    pg.on('console', lambda m: erros.append(f'{nome} console: {m.text}') if m.type == 'error' and '401' not in m.text and '409' not in m.text else None)
+    return ctx, pg
+
+async def main():
+    async with async_playwright() as p:
+        br = await p.chromium.launch(executable_path=CHROME, args=['--no-proxy-server'])
+        ios_ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+        and_ua = 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36'
+
+        # ================= iPhone (390x844) — fluxo completo =================
+        ctx, pg = await celular(br, 'iphone', 390, 844, ios_ua)
+        await pg.goto(BASE + '/'); await pg.wait_for_selector('#login'); await shot(pg, 'm01-login')
+        await login(pg, 'mecanico', 'Oficina@2026')
+        await shot(pg, 'm02-inicio')
+
+        # novo orçamento pela tela inicial
+        await pg.click('text=Novo orçamento'); await pg.wait_for_selector('#selCli')
+        await pg.click('#selCli'); await pg.wait_for_selector('.modal #q')
+        await pg.fill('.modal #q', 'joao'); await pg.wait_for_timeout(700)
+        await pg.click('.modal [data-id]'); await pg.wait_for_timeout(700)
+        # cadastrar veículo novo durante o orçamento sem perder dados
+        await pg.click('#novoVei'); await pg.wait_for_selector('.modal [name=modelo]')
+        await pg.fill('.modal [name=modelo]', 'Chevrolet Onix'); await pg.fill('.modal [name=placa]', 'qwe2r34')
+        await pg.click('.modal button:has-text("Salvar")'); await pg.wait_for_timeout(900)
+        sel = await pg.eval_on_selector('#selVei', 'e => e.selectedOptions[0].textContent')
+        assert 'Onix' in sel, sel
+        await pg.click('#addP'); await pg.wait_for_selector('.modal #cat')
+        await pg.select_option('.modal #cat', label='Filtro de óleo — R$ 35,00')
+        await pg.fill('.modal [name=qtd]', '1'); await shot(pg, 'm03-modal-peca')
+        await pg.click('.modal button:has-text("Adicionar")')
+        await pg.click('#addM'); await pg.wait_for_selector('.modal [data-modo]')
+        await pg.select_option('.modal #cat', label='Troca de óleo — R$ 50,00')
+        await pg.click('.modal [data-modo=hora]')
+        await pg.fill('.modal [name=qtd]', '0,5'); await shot(pg, 'm04-modal-mao-obra')
+        await pg.click('.modal button:has-text("Adicionar")')
+        await pg.fill('#obs', 'Óleo 5W30 fornecido pelo cliente.')
+        await shot(pg, 'm05-orcamento-form', True)
+        total = (await pg.inner_text('#tot .g')).replace('\xa0', ' ')
+        assert 'R$ 85,00' in total, total  # 35 + 0,5h×100
+        await pg.click('#emitir'); await pg.wait_for_selector('.selo.emitido')
+        await shot(pg, 'm06-orcamento-emitido', True)
+        resultado['pdf_orcamento_kb'] = round(await baixar_pdf(pg, '#pdf', 'orcamento.pdf') / 1024, 1)
+
+        # converter em OS e trabalhar
+        await pg.click('#conv'); await pg.click('.modal #ok'); await pg.wait_for_selector('text=Lançamentos')
+        await pg.click('#addM'); await pg.wait_for_selector('.modal [data-modo]')
+        await pg.fill('.modal [name=descricao]', 'Diagnóstico elétrico')
+        await pg.fill('.modal [name=qtd]', '1,5'); await pg.click('.modal button:has-text("Adicionar")')
+        await pg.wait_for_selector('text=Diagnóstico elétrico')
+        await shot(pg, 'm07-os-aberta', True)
+        url_os = pg.url
+        # sai da OS, vai para outra e volta
+        await ir(pg, '/os'); await shot(pg, 'm08-os-em-aberto', True)
+        await ir(pg, url_os.split('#')[1]); await pg.wait_for_selector('text=Diagnóstico elétrico')
+        # finalizar com resumo
+        await pg.click('#fin'); await pg.wait_for_selector('.modal h3:has-text("Finalizar")')
+        await shot(pg, 'm09-resumo-finalizar')
+        await pg.click('.modal #ok'); await pg.wait_for_selector('.selo.finalizada')
+        await pg.wait_for_selector('.pix svg')
+        await shot(pg, 'm10-os-finalizada-pix', True)
+        resultado['pdf_os_finalizada_kb'] = round(await baixar_pdf(pg, '#pdf', 'os-finalizada.pdf') / 1024, 1)
+        resultado['pix_copia_cola'] = await pg.input_value('#cc')
+
+        # WhatsApp: sem Web Share no Chrome desktop headless → baixa e abre conversa
+        await pg.click('#zap'); await pg.wait_for_selector('.modal h3')
+        resultado['whatsapp_fallback'] = await pg.inner_text('.modal h3')
+        href = await pg.get_attribute('.modal a.verde', 'href')
+        resultado['whatsapp_link'] = href.split('?')[0]
+        await shot(pg, 'm11-whatsapp-fallback')
+        await pg.click('.modal [data-fechar]')
+
+        for nome, h in [('m12-clientes', '/clientes'), ('m13-cliente', '/clientes/1'), ('m14-veiculo', '/veiculos/1'),
+                        ('m15-catalogo', '/catalogo'), ('m16-catalogo-servicos', '/catalogo?tipo=servico'),
+                        ('m17-orcamentos', '/orcamentos'), ('m18-os-historico', '/os?aba=historico'), ('m19-config', '/config'),
+                        ('m20-os-nova', '/os/nova')]:
+            await ir(pg, h); await shot(pg, nome, True)
+        # alerta de duplicidade na interface
+        await ir(pg, '/clientes'); await pg.click('#novo'); await pg.fill('.modal [name=nome]', 'BR Veiculos'); await pg.fill('.modal [name=telefone]', '51 3333-4444')
+        await pg.click('.modal button:has-text("Salvar")'); await pg.wait_for_selector('.modal h3:has-text("Já existe")')
+        await shot(pg, 'm21-alerta-duplicado')
+
+        # documento grande: 60 itens → várias páginas, nada cortado
+        oid = await pg.evaluate('''async () => {
+          const h = { 'content-type': 'application/json', 'x-app': 'oficina' };
+          const itens = [];
+          for (let i = 1; i <= 45; i++) itens.push({ tipo: 'peca', descricao: 'Peça de teste número ' + i + (i % 7 === 0 ? ' com descrição bem longa para verificar a quebra de linha dentro da tabela do PDF' : ''), quantidade_mil: 1000 * (i % 3 + 1), valor_unit_centavos: 1234 * i });
+          for (let i = 1; i <= 15; i++) itens.push({ tipo: 'mao_obra', modo: i % 2 ? 'hora' : 'fixo', descricao: 'Serviço ' + i, horas_cent: 75 * i, valor_unit_centavos: 10000 });
+          let r = await fetch('/api/orcamentos', { method: 'POST', headers: h, body: JSON.stringify({ cliente_id: 1, veiculo_id: 1, itens, observacoes: 'Observação longa. '.repeat(40) }) });
+          const o = await r.json();
+          await fetch('/api/orcamentos/' + o.id + '/emitir', { method: 'POST', headers: h, body: JSON.stringify({ versao: o.versao }) });
+          return o.id;
+        }''')
+        await ir(pg, f'/orcamentos/{oid}'); await pg.wait_for_selector('#pdf')
+        resultado['pdf_grande_60_itens_kb'] = round(await baixar_pdf(pg, '#pdf', 'orcamento-grande.pdf') / 1024, 1)
+        await ctx.close()
+
+        # ================= Android (360x780) =================
+        ctx, pg = await celular(br, 'android', 360, 780, and_ua)
+        await login(pg, 'mecanico', 'Oficina@2026')
+        await shot(pg, 'a01-inicio')
+        await ir(pg, '/os/2'); await shot(pg, 'a02-os', True)
+        await ir(pg, '/orcamentos/novo'); await shot(pg, 'a03-orcamento-novo', True)
+        await ctx.close()
+
+        # ================= Computador (1366x800) + administrador =================
+        ctx = await br.new_context(viewport={'width': 1366, 'height': 800}, accept_downloads=True, locale='pt-BR', timezone_id='America/Sao_Paulo')
+        pg = await ctx.new_page(); pg.on('pageerror', lambda e: erros.append(f'desktop: {e}'))
+        await login(pg, 'brawix', 'Brawix@2026')
+        await shot(pg, 'd01-inicio-admin')
+        await ir(pg, '/os?aba=historico'); await shot(pg, 'd02-os-historico')
+        await ir(pg, '/os/3'); await shot(pg, 'd03-os-finalizada', True)
+        await ir(pg, '/admin'); await shot(pg, 'd04-admin', True)
+        # mecânico não vê admin
+        await ctx.close()
+
+        await br.close()
+
+asyncio.run(main())
+resultado['erros_js'] = erros
+print(json.dumps(resultado, ensure_ascii=False, indent=2))
+sys.exit(1 if erros else 0)

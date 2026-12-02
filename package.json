@@ -2,14 +2,25 @@
   "name": "sistema-mecanica",
   "version": "1.0.0",
   "private": true,
-  "description": "Sistema para oficina mecânica: clientes, veículos, orçamentos e ordens de serviço com PDF",
+  "description": "BRAWIX — Sistema de gestão simplificada para oficina mecânica",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "db:local": "wrangler d1 execute sistema-mecanica --local --file=./schema.sql",
-    "db:remote": "wrangler d1 execute sistema-mecanica --remote --file=./schema.sql"
+    "check": "tsc -p tsconfig.json",
+    "db:migrar:local": "wrangler d1 migrations apply sistema-mecanica --local",
+    "db:migrar:remoto": "wrangler d1 migrations apply sistema-mecanica --remote",
+    "backup": "node scripts/backup.mjs",
+    "test": "node tests/api.test.mjs"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^7.0.2",
     "wrangler": "^4.0.0"
-  }
+  },
+  "dependencies": {
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
+    "qrcode-generator": "^2.0.4"
+  },
+  "type": "module"
 }

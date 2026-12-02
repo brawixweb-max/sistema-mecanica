@@ -1,0 +1,1083 @@
+// BRAWIX · Sistema Oficina Mecânica — interface (SPA sem framework)
+import {
+  moeda, centavosParaTexto, paraCentavos, paraEscala, escalaParaTexto, calcularItem, totalizar,
+  formatarTelefone, normalizarTelefone, formatarPlaca, normalizarPlaca, placaValida, PIX_TIPOS,
+} from './comum.js';
+
+const $app = document.getElementById('app');
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num4 = (n) => String(n).padStart(4, '0');
+const utc = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z') : null);
+const data = (s) => (s ? utc(s).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '');
+const dataHora = (s) => (s ? utc(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '');
+const STATUS = { rascunho: 'Rascunho', emitido: 'Emitido', cancelado: 'Cancelado', aberta: 'Em andamento', finalizada: 'Finalizada' };
+const qtdTxt = (m) => escalaParaTexto(m, 1000);
+const horasTxt = (c) => escalaParaTexto(c, 100) + ' h';
+
+let eu = null;          // usuário logado
+let sujo = null;        // função que diz se a tela atual tem alterações não salvas
+
+// ---------- ícones ----------
+const I = {
+  casa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  orc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></svg>',
+  os: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>',
+  cli: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h-1a1 1 0 0 1-1-1v-4l2-5h11l3 5h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1"/><circle cx="7.5" cy="17.5" r="2"/><circle cx="16.5" cy="17.5" r="2"/><path d="M9.5 17.5h5"/></svg>',
+  pecas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
+  zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
+  mais: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+};
+
+// ---------- utilidades de interface ----------
+function toast(msg, tipo = '') {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'on ' + tipo;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.className = ''), tipo === 'erro' ? 4200 : 2400);
+}
+
+function estado(texto, tipo = '') {
+  const e = document.getElementById('estado');
+  if (!e) return;
+  e.textContent = texto;
+  e.className = 'estado ' + tipo;
+  clearTimeout(estado._t);
+  if (tipo === 'ok') estado._t = setTimeout(() => { if (e.isConnected) e.textContent = ''; }, 4000);
+}
+window.addEventListener('offline', () => estado('Sem conexão', 'erro'));
+window.addEventListener('online', () => estado('Conectado', 'ok'));
+
+class ApiErro extends Error {
+  constructor(status, dados) { super(dados?.erro || 'Erro'); this.status = status; this.dados = dados || {}; }
+}
+
+/** Chamada à API. Só mostra "Salvo" depois da confirmação do servidor. */
+async function api(caminho, { method = 'GET', body } = {}) {
+  const escrita = method !== 'GET';
+  if (escrita) estado('Salvando…');
+  let r;
+  try {
+    r = await fetch('/api' + caminho, {
+      method, credentials: 'same-origin',
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(escrita ? { 'x-app': 'oficina' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    estado('Sem conexão', 'erro');
+    throw new ApiErro(0, { erro: escrita ? 'Sem conexão. Os dados NÃO foram salvos. Tente novamente.' : 'Sem conexão com o servidor.' });
+  }
+  let dados = null;
+  try { dados = await r.json(); } catch { /* sem corpo */ }
+  if (r.status === 401 && caminho !== '/login') {
+    eu = null; sujo = null; telaLogin(); throw new ApiErro(401, dados);
+  }
+  if (!r.ok) {
+    if (escrita) estado('Não salvo', 'erro');
+    throw new ApiErro(r.status, dados);
+  }
+  if (escrita) estado('Salvo ✓', 'ok');
+  return dados;
+}
+
+function erroTela(e) {
+  if (e?.status === 401) return;
+  toast(e?.message || 'Erro inesperado', 'erro');
+}
+
+function topo(titulo, voltar) {
+  return `<header class="topo">
+    <a class="btn-inicio" href="${voltar || '#/'}" data-nav>${voltar ? '‹ Voltar' : I.casa + 'Início'}</a>
+    <h1>${esc(titulo)}</h1>
+    <span class="dir"><span id="estado" class="estado"></span>${voltar ? `<a class="btn-casa" href="#/" aria-label="Início" title="Início">${I.casa}</a>` : ''}</span>
+  </header>`;
+}
+
+function tela(titulo, conteudo, voltar) {
+  $app.innerHTML = topo(titulo, voltar) + `<main id="main">${conteudo}</main>`;
+  window.scrollTo(0, 0);
+  return document.getElementById('main');
+}
+
+function modal(html, aoMontar) {
+  const fundo = document.createElement('div');
+  fundo.className = 'modal-fundo';
+  fundo.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(fundo);
+  document.body.style.overflow = 'hidden';
+  let fechado = false;
+  const fechar = () => { if (fechado) return; fechado = true; fundo.remove(); if (!document.querySelector('.modal-fundo')) document.body.style.overflow = ''; fundo.dispatchEvent(new Event('fechado')); };
+  fundo.addEventListener('click', (e) => { if (e.target === fundo) fechar(); });
+  fundo.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', fechar));
+  const m = fundo.querySelector('.modal');
+  aoMontar?.(m, fechar, fundo);
+  setTimeout(() => m.querySelector('[autofocus], input:not([readonly]), select, textarea')?.focus(), 50);
+  return fechar;
+}
+
+function confirmar(titulo, texto = '', botao = 'Confirmar', classe = 'primario') {
+  return new Promise((resolve) => {
+    let res = false;
+    modal(`<h3>${esc(titulo)}</h3>${texto ? `<div class="resumo" style="margin-bottom:16px">${texto}</div>` : ''}
+      <div class="botoes"><button class="btn" data-fechar>Voltar</button><button class="btn ${classe}" id="ok">${esc(botao)}</button></div>`,
+    (m, fechar, fundo) => {
+      m.querySelector('#ok').onclick = () => { res = true; fechar(); };
+      fundo.addEventListener('fechado', () => resolve(res));
+    });
+  });
+}
+
+const form = (f) => Object.fromEntries(new FormData(f).entries());
+
+/** Envia; se o servidor avisar de possível duplicidade, pergunta e reenvia com confirmar=true. */
+async function enviarComDuplicidade(caminho, method, body, descrever) {
+  try {
+    return await api(caminho, { method, body });
+  } catch (e) {
+    if (e.status === 409 && e.dados?.codigo === 'duplicado') {
+      estado('');
+      const lista = (e.dados.duplicados || []).map(descrever).map((t) => `<li>${t}</li>`).join('');
+      const ok = await confirmar(e.message, `<ul style="margin:0 0 6px;padding-left:18px">${lista}</ul>Deseja salvar mesmo assim?`, 'Salvar mesmo assim');
+      if (!ok) return null;
+      return api(caminho, { method, body: { ...body, confirmar: true } });
+    }
+    throw e;
+  }
+}
+
+// ---------- login ----------
+function telaLogin() {
+  $app.innerHTML = `
+    <div class="tela-login"><form id="f" class="card" autocomplete="on">
+      <h1>Entrar</h1><p class="muted" style="margin:0 0 18px">Sistema da oficina</p>
+      <div class="campo"><label for="login">Usuário ou e-mail</label><input id="login" name="login" required autocapitalize="none" autocomplete="username"></div>
+      <div class="campo"><label for="senha">Senha</label><input id="senha" name="senha" type="password" required autocomplete="current-password"></div>
+      <div class="erro-msg" id="err"></div>
+      <button class="btn primario bloco">Entrar</button>
+      <p class="ajuda" style="text-align:center;margin-top:14px">Esqueceu a senha? Fale com o suporte BRAWIX.</p>
+    </form></div>`;
+  const f = document.getElementById('f');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = f.querySelector('button'); b.disabled = true;
+    try {
+      eu = await api('/login', { method: 'POST', body: form(f) });
+      if (!location.hash || location.hash === '#') location.hash = '#/';
+      rotear();
+    } catch (err) {
+      document.getElementById('err').textContent = err.message;
+      b.disabled = false;
+    }
+  };
+  setTimeout(() => f.login.focus(), 50);
+}
+
+// ---------- início ----------
+async function telaInicio() {
+  const r = await api('/inicio');
+  document.title = r.oficina_nome;
+  $app.innerHTML = `
+    <div class="inicio">
+      <p class="oficina">${esc(r.oficina_nome)}</p>
+      <p class="pergunta">O que deseja fazer?</p>
+      <nav class="opcoes">
+        <a class="opcao principal" href="#/orcamentos/novo"><span class="ic">${I.orc}</span><span><b>Novo orçamento</b><small>Proposta para o cliente</small></span></a>
+        <a class="opcao principal" href="#/os"><span class="ic">${I.os}</span><span><b>Ordens de serviço</b>
+          <small class="${r.os_abertas ? 'aberto' : ''}">${r.os_abertas ? `${r.os_abertas} em aberto` : 'Nenhuma em aberto'}</small></span></a>
+        <a class="opcao" href="#/clientes"><span class="ic">${I.cli}</span><span><b>Clientes e veículos</b><small>Cadastro e histórico</small></span></a>
+        <a class="opcao" href="#/catalogo"><span class="ic">${I.pecas}</span><span><b>Peças e serviços</b><small>Itens usados com frequência</small></span></a>
+      </nav>
+      <a class="link-sec" href="#/orcamentos">Consultar orçamentos salvos ›</a>
+      <div class="rodape-inicio">
+        <a class="btn" href="#/config">Configurações</a>
+        ${eu?.perfil === 'admin' ? '<a class="btn" href="#/admin">Admin BRAWIX</a>' : ''}
+        <button class="btn perigo" id="sair">Sair</button>
+      </div>
+    </div>`;
+  document.getElementById('sair').onclick = async () => {
+    try { await api('/logout', { method: 'POST' }); } catch { /* ignora */ }
+    eu = null; location.hash = '#/'; telaLogin();
+  };
+}
+
+// ---------- clientes e veículos ----------
+function formCliente(c = {}) {
+  return `<div class="campo"><label>Nome do cliente ou empresa *</label><input name="nome" required maxlength="120" value="${esc(c.nome)}" autocomplete="off"></div>
+    <div class="campo"><label>Telefone / WhatsApp com DDD *</label><input name="telefone" required type="tel" inputmode="tel" placeholder="(51) 99999-1234" value="${esc(c.telefone ? formatarTelefone(c.telefone) : '')}"></div>`;
+}
+function formVeiculo(v = {}) {
+  return `<div class="campo"><label>Modelo do veículo *</label><input name="modelo" required maxlength="80" placeholder="Ex.: Volkswagen Voyage" value="${esc(v.modelo)}" autocomplete="off"></div>
+    <div class="campo"><label>Placa *</label><input name="placa" required maxlength="8" autocapitalize="characters" placeholder="ABC1D23" value="${esc(v.placa ? formatarPlaca(v.placa) : '')}" autocomplete="off">
+    <div class="ajuda">Padrão antigo (ABC-1234) ou Mercosul (ABC1D23).</div></div>`;
+}
+function validarCliente(d) {
+  if (!d.nome.trim()) return 'Informe o nome';
+  if (!normalizarTelefone(d.telefone)) return 'Telefone inválido. Informe DDD + número.';
+  return null;
+}
+function validarVeiculo(d) {
+  if (!d.modelo.trim()) return 'Informe o modelo';
+  if (!placaValida(d.placa)) return 'Placa inválida. Use ABC1234 ou ABC1D23.';
+  return null;
+}
+
+/** Modal de cadastro/edição de cliente. Resolve com o id ou null. */
+function modalCliente(c = null) {
+  return new Promise((resolve) => {
+    let res = null;
+    modal(`<h3>${c ? 'Editar cliente' : 'Novo cliente'}</h3><form id="fm">${formCliente(c || {})}
+      <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Salvar</button></div></form>`,
+    (m, fechar, fundo) => {
+      fundo.addEventListener('fechado', () => resolve(res));
+      m.querySelector('#fm').onsubmit = async (e) => {
+        e.preventDefault();
+        const d = form(e.target);
+        const inval = validarCliente(d);
+        if (inval) return toast(inval, 'erro');
+        try {
+          const r = await enviarComDuplicidade(c ? `/clientes/${c.id}` : '/clientes', c ? 'PUT' : 'POST', d,
+            (x) => `${esc(x.nome)} — ${esc(formatarTelefone(x.telefone))}`);
+          if (!r) return;
+          res = c ? c.id : r.id; fechar();
+        } catch (err) { erroTela(err); }
+      };
+    });
+  });
+}
+
+function modalVeiculo(clienteId, v = null) {
+  return new Promise((resolve) => {
+    let res = null;
+    modal(`<h3>${v ? 'Editar veículo' : 'Novo veículo'}</h3><form id="fm">${formVeiculo(v || {})}
+      <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Salvar</button></div></form>`,
+    (m, fechar, fundo) => {
+      fundo.addEventListener('fechado', () => resolve(res));
+      const placa = m.querySelector('[name=placa]');
+      placa.addEventListener('input', () => { const p = placa.selectionStart; placa.value = placa.value.toUpperCase(); placa.setSelectionRange(p, p); });
+      m.querySelector('#fm').onsubmit = async (e) => {
+        e.preventDefault();
+        const d = form(e.target);
+        const inval = validarVeiculo(d);
+        if (inval) return toast(inval, 'erro');
+        d.placa = normalizarPlaca(d.placa);
+        try {
+          const r = await enviarComDuplicidade(v ? `/veiculos/${v.id}` : `/clientes/${clienteId}/veiculos`, v ? 'PUT' : 'POST', d,
+            (x) => `${esc(formatarPlaca(x.placa))} — ${esc(x.modelo)} (cliente: ${esc(x.cliente)})`);
+          if (!r) return;
+          res = v ? v.id : r.id; fechar();
+        } catch (err) { erroTela(err); }
+      };
+    });
+  });
+}
+
+/** Lista paginada genérica com "Carregar mais". */
+function listaPaginada(el, montarUrl, renderItem, vazio) {
+  let pagina = 1;
+  let ultimo = 0;
+  const carregar = async (reset) => {
+    const meu = ++ultimo;
+    if (reset) { pagina = 1; el.innerHTML = '<div class="carregando">Carregando…</div>'; }
+    try {
+      const r = await api(montarUrl(pagina));
+      if (meu !== ultimo) return;
+      const html = r.itens.map(renderItem).join('');
+      if (reset) el.innerHTML = r.itens.length ? `<ul class="lista">${html}</ul>` : `<div class="vazio">${vazio}</div>`;
+      else el.querySelector('.lista').insertAdjacentHTML('beforeend', html);
+      el.querySelector('.mais')?.remove();
+      if (r.mais) {
+        el.insertAdjacentHTML('beforeend', '<button class="btn bloco mais" style="margin-top:10px">Carregar mais</button>');
+        el.querySelector('.mais').onclick = () => { pagina++; carregar(false); };
+      }
+    } catch (e) { if (meu === ultimo) el.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
+  };
+  return carregar;
+}
+
+function debounce(fn, ms = 300) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+async function telaClientes() {
+  const m = tela('Clientes e veículos', `
+    <button class="btn primario bloco" id="novo" style="margin-bottom:14px">${I.mais} Novo cliente</button>
+    <div class="campo"><input id="q" type="search" placeholder="Pesquisar nome, telefone, modelo ou placa" autocomplete="off" enterkeyhint="search"></div>
+    <div class="card" id="res"></div>`);
+  const q = m.querySelector('#q');
+  const carregar = listaPaginada(m.querySelector('#res'),
+    (p) => `/clientes?pagina=${p}${q.value.trim() ? '&q=' + encodeURIComponent(q.value.trim()) : ''}`,
+    (c) => `<li><a class="linha" href="#/clientes/${c.id}"><div class="p"><b>${esc(c.nome)}</b>
+      <span>${esc(formatarTelefone(c.telefone))}${c.veiculos ? ' · ' + esc(c.veiculos) : ''}</span></div><span class="seta">›</span></a></li>`,
+    'Nenhum cliente encontrado.');
+  q.addEventListener('input', debounce(() => carregar(true)));
+  m.querySelector('#novo').onclick = async () => { const id = await modalCliente(); if (id) location.hash = `#/clientes/${id}`; };
+  await carregar(true);
+}
+
+function listaDocs(lista, tipo) {
+  if (!lista.length) return `<div class="vazio">Nenhum${tipo === 'os' ? 'a ordem de serviço' : ' orçamento'}.</div>`;
+  return `<ul class="lista">${lista.map((d) => `<li><a class="linha" href="#/${tipo === 'os' ? 'os' : 'orcamentos'}/${d.id}">
+    <div class="p"><b>${tipo === 'os' ? 'OS' : 'Orçamento'} #${num4(d.numero)}${d.modelo ? ' — ' + esc(d.modelo) : ''}</b>
+    <span>${data(d.criado_em)}${d.placa ? ' · ' + esc(formatarPlaca(d.placa)) : ''}</span></div>
+    <div class="d">${moeda(d.total)}<div><span class="selo ${d.status}">${STATUS[d.status]}</span></div></div></a></li>`).join('')}</ul>`;
+}
+
+async function telaCliente(id) {
+  const c = await api(`/clientes/${id}`);
+  const tel = c.telefone;
+  const m = tela(c.nome, `
+    <div class="card">
+      <h2>Dados <button class="btn peq" id="ed">${I.edit} Editar</button></h2>
+      <dl class="dados"><dt>Nome</dt><dd>${esc(c.nome)}</dd>
+      <dt>Telefone</dt><dd><a href="tel:+55${tel}">${esc(formatarTelefone(tel))}</a> · <a href="https://wa.me/55${tel}" target="_blank" rel="noopener">WhatsApp</a></dd></dl>
+    </div>
+    <div class="card">
+      <h2>Veículos <button class="btn peq azul" id="addv">${I.mais} Veículo</button></h2>
+      ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li>
+        <a class="linha" href="#/veiculos/${v.id}"><div class="p"><b>${esc(v.modelo)}</b><span>${esc(formatarPlaca(v.placa))}</span></div><span class="seta">›</span></a>
+        <div class="botoes" style="padding-bottom:12px">
+          <a class="btn peq" href="#/orcamentos/novo?cliente=${c.id}&veiculo=${v.id}">Novo orçamento</a>
+          <button class="btn peq primario" data-os="${v.id}">Abrir OS</button>
+        </div></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
+    </div>
+    <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
+    <div class="card" id="hist">${listaDocs(c.orcamentos, 'orc')}</div>`, '#/clientes');
+  m.querySelector('#ed').onclick = async () => { if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); telaCliente(id); } };
+  m.querySelector('#addv').onclick = async () => { if (await modalVeiculo(c.id)) { toast('Veículo salvo', 'ok'); telaCliente(id); } };
+  m.querySelectorAll('[data-os]').forEach((b) => (b.onclick = () => abrirNovaOS(c.id, Number(b.dataset.os))));
+  m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
+    m.querySelectorAll('[data-aba]').forEach((x) => x.classList.toggle('on', x === b));
+    m.querySelector('#hist').innerHTML = b.dataset.aba === 'os' ? listaDocs(c.ordens, 'os') : listaDocs(c.orcamentos, 'orc');
+  }));
+}
+
+async function telaVeiculo(id) {
+  const v = await api(`/veiculos/${id}`);
+  const m = tela(v.modelo, `
+    <div class="card">
+      <h2>Veículo <button class="btn peq" id="ed">${I.edit} Editar</button></h2>
+      <dl class="dados"><dt>Modelo</dt><dd>${esc(v.modelo)}</dd><dt>Placa</dt><dd>${esc(formatarPlaca(v.placa))}</dd>
+      <dt>Cliente</dt><dd><a href="#/clientes/${v.cliente_id}">${esc(v.cliente)}</a></dd></dl>
+    </div>
+    <div class="botoes" style="margin-bottom:14px">
+      <a class="btn" href="#/orcamentos/novo?cliente=${v.cliente_id}&veiculo=${v.id}">Novo orçamento</a>
+      <button class="btn primario" id="os">Abrir OS</button>
+    </div>
+    <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
+    <div class="card" id="hist">${listaDocs(v.orcamentos, 'orc')}</div>`, `#/clientes/${v.cliente_id}`);
+  m.querySelector('#ed').onclick = async () => { if (await modalVeiculo(v.cliente_id, v)) { toast('Veículo salvo', 'ok'); telaVeiculo(id); } };
+  m.querySelector('#os').onclick = () => abrirNovaOS(v.cliente_id, v.id);
+  m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
+    m.querySelectorAll('[data-aba]').forEach((x) => x.classList.toggle('on', x === b));
+    m.querySelector('#hist').innerHTML = b.dataset.aba === 'os' ? listaDocs(v.ordens, 'os') : listaDocs(v.orcamentos, 'orc');
+  }));
+}
+
+// ---------- seleção de cliente/veículo ----------
+/** Modal para escolher cliente (com pesquisa e opção de cadastrar). Resolve {id, nome, telefone} ou null. */
+function escolherCliente() {
+  return new Promise((resolve) => {
+    let res = null;
+    modal(`<h3>Selecionar cliente</h3>
+      <div class="campo"><input id="q" type="search" placeholder="Pesquisar nome, telefone ou placa" autocomplete="off"></div>
+      <button class="btn azul bloco" id="novo" style="margin-bottom:10px">${I.mais} Cadastrar novo cliente</button>
+      <div id="res"></div>
+      <button class="btn bloco" data-fechar style="margin-top:12px">Cancelar</button>`,
+    (m, fechar, fundo) => {
+      fundo.addEventListener('fechado', () => resolve(res));
+      const q = m.querySelector('#q');
+      const carregar = listaPaginada(m.querySelector('#res'),
+        (p) => `/clientes?pagina=${p}${q.value.trim() ? '&q=' + encodeURIComponent(q.value.trim()) : ''}`,
+        (c) => `<li><button class="linha" data-id="${c.id}" data-nome="${esc(c.nome)}"><div class="p"><b>${esc(c.nome)}</b>
+          <span>${esc(formatarTelefone(c.telefone))}${c.veiculos ? ' · ' + esc(c.veiculos) : ''}</span></div><span class="seta">›</span></button></li>`,
+        'Nenhum cliente encontrado.');
+      q.addEventListener('input', debounce(() => carregar(true)));
+      m.querySelector('#res').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-id]');
+        if (b) { res = { id: Number(b.dataset.id), nome: b.dataset.nome }; fechar(); }
+      });
+      m.querySelector('#novo').onclick = async () => {
+        const id = await modalCliente();
+        if (id) { const c = await api(`/clientes/${id}`); res = { id, nome: c.nome }; fechar(); }
+      };
+      carregar(true);
+    });
+  });
+}
+
+/** Bloco de cliente+veículo reaproveitado em orçamento e OS. */
+function blocoClienteVeiculo(el, estadoInicial, aoMudar) {
+  const st = { cliente: null, veiculos: [], veiculo_id: null, ...estadoInicial };
+  const desenhar = () => {
+    el.innerHTML = `
+      <div class="campo"><label>Cliente *</label>
+        <button type="button" class="escolha ${st.cliente ? '' : 'vazio-sel'}" id="selCli"><span>${st.cliente ? esc(st.cliente.nome) : 'Toque para selecionar'}</span><span class="seta">›</span></button></div>
+      <div class="campo"><label>Veículo *</label>
+        <div class="seletor"><select id="selVei" ${st.cliente ? '' : 'disabled'}>
+          <option value="">${st.cliente ? (st.veiculos.length ? 'Selecione o veículo' : 'Cliente sem veículo — cadastre') : 'Selecione o cliente primeiro'}</option>
+          ${st.veiculos.map((v) => `<option value="${v.id}" ${v.id === st.veiculo_id ? 'selected' : ''}>${esc(v.modelo)} — ${esc(formatarPlaca(v.placa))}</option>`).join('')}
+        </select><button type="button" class="btn" id="novoVei" ${st.cliente ? '' : 'disabled'}>${I.mais}</button></div></div>`;
+    el.querySelector('#selCli').onclick = async () => {
+      const c = await escolherCliente();
+      if (!c) return;
+      await carregarCliente(c.id);
+      aoMudar?.();
+    };
+    el.querySelector('#selVei').onchange = (e) => { st.veiculo_id = Number(e.target.value) || null; aoMudar?.(); };
+    el.querySelector('#novoVei').onclick = async () => {
+      const vid = await modalVeiculo(st.cliente.id);
+      if (vid) { await carregarCliente(st.cliente.id, vid); aoMudar?.(); }
+    };
+  };
+  const carregarCliente = async (id, veiculoId) => {
+    const c = await api(`/clientes/${id}`);
+    st.cliente = { id: c.id, nome: c.nome, telefone: c.telefone };
+    st.veiculos = c.veiculos;
+    st.veiculo_id = veiculoId && c.veiculos.some((v) => v.id === veiculoId) ? veiculoId : c.veiculos.length === 1 ? c.veiculos[0].id : null;
+    desenhar();
+  };
+  desenhar();
+  return { st, carregarCliente };
+}
+
+// ---------- itens (peças e mão de obra) ----------
+let cacheConfig = null;
+async function config() { if (!cacheConfig) cacheConfig = await api('/config'); return cacheConfig; }
+
+/** Modal para lançar/editar peça ou mão de obra. Resolve com item calculado ou null. */
+async function modalItem(tipo, existente = null, { padraoModo = 'fixo' } = {}) {
+  const cfg = await config();
+  const valorHora = Number(cfg.valor_hora_centavos || 0);
+  const catalogo = await api(`/catalogo?tipo=${tipo === 'peca' ? 'peca' : 'servico'}`);
+  return new Promise((resolve) => {
+    let res = null;
+    const it = existente || { tipo, modo: tipo === 'mao_obra' ? padraoModo : null, descricao: '', quantidade_mil: 1000, horas_cent: 100, valor_unit_centavos: tipo === 'mao_obra' && padraoModo === 'hora' ? valorHora : null };
+    let modo = it.modo || (tipo === 'mao_obra' ? 'fixo' : null);
+    const titulo = existente ? 'Editar lançamento' : tipo === 'peca' ? 'Adicionar peça' : 'Adicionar mão de obra';
+    modal(`<h3>${titulo}</h3><form id="fm" autocomplete="off">
+      ${catalogo.length ? `<div class="campo"><label>${tipo === 'peca' ? 'Peça cadastrada' : 'Serviço cadastrado'}</label>
+        <select id="cat"><option value="">— Digitar manualmente —</option>
+        ${catalogo.map((c) => `<option value="${c.id}" ${c.id === it.catalogo_id ? 'selected' : ''}>${esc(c.descricao)}${c.valor_centavos !== null ? ' — ' + moeda(c.valor_centavos) : ''}</option>`).join('')}
+        </select></div>` : ''}
+      <div class="campo"><label>Descrição *</label><input name="descricao" required maxlength="200" value="${esc(it.descricao)}" placeholder="${tipo === 'peca' ? 'Ex.: Filtro de óleo' : 'Ex.: Troca de óleo'}"></div>
+      ${tipo === 'mao_obra' ? `<div class="campo"><label>Cobrança</label><div class="alternar"><button type="button" data-modo="fixo">Valor fixo</button><button type="button" data-modo="hora">Por hora</button></div></div>` : ''}
+      <div class="grade2">
+        <div class="campo" id="cQtd"><label id="lQtd"></label><input name="qtd" inputmode="decimal" required></div>
+        <div class="campo" id="cVal"><label id="lVal"></label><input name="valor" inputmode="decimal" required placeholder="0,00"></div>
+      </div>
+      <div class="totais"><div class="g"><span>Total do item</span><span id="tot">R$ 0,00</span></div></div>
+      <div class="botoes" style="margin-top:14px"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">${existente ? 'Salvar' : 'Adicionar'}</button></div>
+    </form>`, (m, fechar, fundo) => {
+      fundo.addEventListener('fechado', () => resolve(res));
+      const f = m.querySelector('#fm');
+      const desc = f.descricao, qtd = f.qtd, val = f.valor, tot = m.querySelector('#tot');
+      const ajustar = () => {
+        m.querySelectorAll('[data-modo]').forEach((b) => b.classList.toggle('on', b.dataset.modo === modo));
+        if (tipo === 'peca') { m.querySelector('#lQtd').textContent = 'Quantidade *'; m.querySelector('#lVal').textContent = 'Valor unitário (R$) *'; }
+        else if (modo === 'hora') { m.querySelector('#lQtd').textContent = 'Horas trabalhadas *'; m.querySelector('#lVal').textContent = 'Valor da hora (R$) *'; }
+        else { m.querySelector('#lVal').textContent = 'Valor do serviço (R$) *'; }
+        m.querySelector('#cQtd').hidden = tipo === 'mao_obra' && modo === 'fixo';
+        m.querySelector('#cVal').style.gridColumn = m.querySelector('#cQtd').hidden ? '1 / -1' : '';
+        qtd.required = !m.querySelector('#cQtd').hidden;
+        calc();
+      };
+      const montar = () => {
+        const v = paraCentavos(val.value);
+        const base = { tipo, modo, descricao: desc.value, valor_unit_centavos: v, catalogo_id: Number(m.querySelector('#cat')?.value) || null };
+        if (tipo === 'peca') base.quantidade_mil = paraEscala(qtd.value, 1000, 3);
+        if (tipo === 'mao_obra' && modo === 'hora') base.horas_cent = paraEscala(qtd.value, 100, 2);
+        return calcularItem(base);
+      };
+      const calc = () => { const r = montar(); tot.textContent = r.item ? moeda(r.item.total_centavos) : '—'; };
+      // valores iniciais
+      if (tipo === 'peca') qtd.value = qtdTxt(it.quantidade_mil || 1000);
+      else qtd.value = escalaParaTexto(it.horas_cent || 100, 100);
+      val.value = centavosParaTexto(it.valor_unit_centavos);
+      m.querySelectorAll('[data-modo]').forEach((b) => (b.onclick = () => {
+        const antes = modo; modo = b.dataset.modo;
+        // ao mudar para "por hora", sugere o valor padrão da hora das configurações
+        if (modo === 'hora' && antes !== 'hora' && valorHora) val.value = centavosParaTexto(valorHora);
+        ajustar();
+      }));
+      m.querySelector('#cat')?.addEventListener('change', (e) => {
+        const c = catalogo.find((x) => x.id === Number(e.target.value));
+        if (!c) return;
+        desc.value = c.descricao;
+        if (c.valor_centavos !== null && !(tipo === 'mao_obra' && modo === 'hora')) val.value = centavosParaTexto(c.valor_centavos);
+        calc();
+      });
+      f.addEventListener('input', calc);
+      ajustar();
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const r = montar();
+        if (r.erro) return toast(r.erro.replace(/ em ".*"$/, ''), 'erro');
+        res = r.item; fechar();
+      };
+    });
+  });
+}
+
+function htmlItens(itens, editavel) {
+  const grupo = (tipo, rotulo) => {
+    const g = itens.map((it, i) => ({ it, i })).filter((x) => x.it.tipo === tipo);
+    if (!g.length) return '';
+    return `<div class="grupo">${rotulo}</div><ul class="itens">${g.map(({ it, i }) => `<li>
+      <div class="p"><b>${esc(it.descricao)}</b><span>${tipo === 'peca'
+        ? `${qtdTxt(it.quantidade_mil)} × ${moeda(it.valor_unit_centavos)}`
+        : it.modo === 'hora' ? `${horasTxt(it.horas_cent)} × ${moeda(it.valor_unit_centavos)}/h` : 'Valor fixo'}</span></div>
+      <div class="lado"><div class="v">${moeda(it.total_centavos)}</div>
+      ${editavel ? `<div class="acoes"><button type="button" class="ic-btn" data-ed="${i}" aria-label="Editar">${I.edit}</button>
+        <button type="button" class="ic-btn del" data-del="${i}" aria-label="Remover">${I.lixo}</button></div>` : ''}</div>
+    </li>`).join('')}</ul>`;
+  };
+  const html = grupo('peca', 'Peças') + grupo('mao_obra', 'Mão de obra');
+  return html || '<div class="vazio">Nenhum item lançado ainda.</div>';
+}
+function htmlTotais(t) {
+  return `<div class="totais"><div><span>Total das peças</span><span>${moeda(t.total_pecas)}</span></div>
+    <div><span>Total da mão de obra</span><span>${moeda(t.total_mao_obra)}</span></div>
+    <div class="g"><span>Valor total</span><span>${moeda(t.total)}</span></div></div>`;
+}
+
+// ---------- PDF e WhatsApp ----------
+async function compartilhar(tipo, doc, soPdf = false) {
+  toast('Gerando PDF…');
+  let r;
+  try {
+    const { gerarPDF } = await import('./pdf.js');
+    r = await gerarPDF(tipo, doc);
+  } catch (e) { return toast(e.message || 'Não foi possível gerar o PDF', 'erro'); }
+  const arquivo = new File([r.blob], r.nome, { type: 'application/pdf' });
+  const tel = doc.dados.cliente?.telefone;
+  let msg = 'Olá! Segue o documento referente ao seu veículo. Qualquer dúvida, estou à disposição.';
+  if (tipo === 'os' && doc.status === 'finalizada') msg += ` Valor total: ${moeda(doc.total)}.${r.pix ? ' Pagamento via Pix pelo QR Code no PDF.' : ''}`;
+
+  const baixar = () => {
+    const url = URL.createObjectURL(r.blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: r.nome });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  if (soPdf) { baixar(); return toast(`PDF gerado (${Math.round(r.blob.size / 1024)} KB)`, 'ok'); }
+
+  const podeArquivo = navigator.canShare && navigator.canShare({ files: [arquivo] });
+  const compartilharArquivo = async () => {
+    try { await navigator.share({ files: [arquivo], text: msg }); return true; }
+    catch (e) { if (e.name === 'AbortError') return true; return false; }
+  };
+  if (podeArquivo) {
+    // A geração pode "consumir" o toque do usuário; se o navegador recusar, pedimos um novo toque.
+    if (await compartilharArquivo()) return;
+    modal(`<h3>PDF pronto</h3><p>Toque em compartilhar e escolha o WhatsApp. Confirme o contato do cliente antes de enviar.</p>
+      <div class="botoes"><button class="btn" data-fechar>Fechar</button><button class="btn verde" id="sh">${I.zap} Compartilhar</button></div>`,
+    (m, fechar) => { m.querySelector('#sh').onclick = async () => { await compartilharArquivo(); fechar(); }; });
+    return;
+  }
+  // Sem compartilhamento de arquivos: baixa o PDF e abre a conversa para anexar manualmente.
+  baixar();
+  modal(`<h3>PDF baixado</h3><p>O PDF <b>${esc(r.nome)}</b> foi salvo no aparelho.</p>
+    <p>Abra a conversa do cliente e <b>anexe o arquivo manualmente</b> (clipe 📎 → Documento).</p>
+    <div class="botoes"><button class="btn" data-fechar>Fechar</button>
+    <a class="btn verde" target="_blank" rel="noopener" href="https://wa.me/${tel ? '55' + tel : ''}?text=${encodeURIComponent(msg)}" data-fechar>${I.zap} Abrir WhatsApp</a></div>`);
+}
+
+// pré-carrega o gerador de PDF ao abrir um documento (rápido no toque de compartilhar)
+const preCarregarPDF = () => setTimeout(() => import('./pdf.js').then((m) => m.preCarregar?.()).catch(() => {}), 600);
+
+// ---------- orçamentos ----------
+async function telaOrcamentoForm(id, params) {
+  let orc = null;
+  if (id) {
+    orc = await api(`/orcamentos/${id}`);
+    if (orc.status !== 'rascunho') { location.hash = `#/orcamentos/${id}`; return; }
+  }
+  const itens = orc ? orc.itens.map((i) => ({ ...i })) : [];
+  let alterado = false;
+  const m = tela(id ? `Orçamento #${num4(orc.numero)}` : 'Novo orçamento', `
+    <div class="card"><h2>Cliente e veículo</h2><div id="cv"></div></div>
+    <div class="card"><h2>Peças e mão de obra</h2>
+      <div id="itens"></div>
+      <div class="botoes"><button type="button" class="btn azul" id="addP">${I.mais} Adicionar peça</button><button type="button" class="btn azul" id="addM">${I.mais} Adicionar mão de obra</button></div>
+      <div id="tot" style="margin-top:12px"></div>
+    </div>
+    <div class="card"><div class="campo" style="margin:0"><label for="obs">Observações (opcional)</label>
+      <textarea id="obs" maxlength="1000" placeholder="Ex.: Serviço sujeito à aprovação do cliente.">${esc(orc?.observacoes)}</textarea></div></div>
+    <div class="botoes">
+      <button class="btn" id="rasc">Salvar rascunho</button>
+      <button class="btn primario" id="emitir">${I.ok} Salvar e emitir</button>
+    </div>`, id ? `#/orcamentos/${id}` : '#/');
+
+  const cv = blocoClienteVeiculo(m.querySelector('#cv'), {}, () => (alterado = true));
+  const cid = orc?.cliente_id || Number(params.get('cliente'));
+  if (cid) await cv.carregarCliente(cid, orc?.veiculo_id || Number(params.get('veiculo')) || null);
+
+  const desenhar = () => {
+    m.querySelector('#itens').innerHTML = htmlItens(itens, true);
+    m.querySelector('#tot').innerHTML = htmlTotais(totalizar(itens));
+  };
+  m.querySelector('#itens').addEventListener('click', async (e) => {
+    const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]');
+    if (ed) { const i = Number(ed.dataset.ed); const n = await modalItem(itens[i].tipo, itens[i]); if (n) { itens[i] = n; alterado = true; desenhar(); } }
+    if (del) { const i = Number(del.dataset.del); if (await confirmar('Remover este item?', esc(itens[i].descricao), 'Remover', 'perigo')) { itens.splice(i, 1); alterado = true; desenhar(); } }
+  });
+  m.querySelector('#addP').onclick = async () => { const n = await modalItem('peca'); if (n) { itens.push(n); alterado = true; desenhar(); } };
+  m.querySelector('#addM').onclick = async () => { const n = await modalItem('mao_obra'); if (n) { itens.push(n); alterado = true; desenhar(); } };
+  m.querySelector('#obs').addEventListener('input', () => (alterado = true));
+  desenhar();
+  sujo = () => alterado;
+
+  let versao = orc?.versao;
+  const salvar = async (emitir) => {
+    if (!cv.st.cliente) return toast('Selecione o cliente', 'erro');
+    if (!cv.st.veiculo_id) return toast('Selecione o veículo', 'erro');
+    if (emitir && !itens.length) return toast('Adicione pelo menos um item', 'erro');
+    const body = { cliente_id: cv.st.cliente.id, veiculo_id: cv.st.veiculo_id, observacoes: m.querySelector('#obs').value, itens, versao };
+    const botoes = m.querySelectorAll('#rasc, #emitir');
+    botoes.forEach((b) => (b.disabled = true));
+    try {
+      let oid = id;
+      if (id) { const r = await api(`/orcamentos/${id}`, { method: 'PUT', body }); versao = r.versao; }
+      else { const r = await api('/orcamentos', { method: 'POST', body }); oid = r.id; versao = r.versao; }
+      if (emitir) await api(`/orcamentos/${oid}/emitir`, { method: 'POST', body: { versao } });
+      alterado = false; sujo = null;
+      toast(emitir ? 'Orçamento emitido' : 'Rascunho salvo', 'ok');
+      location.hash = `#/orcamentos/${oid}`;
+    } catch (e) {
+      botoes.forEach((b) => (b.disabled = false));
+      erroTela(e);
+      if (e.dados?.codigo === 'conflito' && id) setTimeout(rotear, 1500);
+    }
+  };
+  m.querySelector('#rasc').onclick = () => salvar(false);
+  m.querySelector('#emitir').onclick = () => salvar(true);
+}
+
+async function telaOrcamento(id) {
+  const o = await api(`/orcamentos/${id}`);
+  const ras = o.status === 'rascunho';
+  const m = tela(`Orçamento #${num4(o.numero)}`, `
+    <div class="card"><h2>${esc(o.dados.cliente.nome)} <span class="selo ${o.status}">${STATUS[o.status]}</span></h2>
+      <dl class="dados"><dt>Veículo</dt><dd>${esc(o.dados.veiculo.modelo)} — ${esc(formatarPlaca(o.dados.veiculo.placa))}</dd>
+      <dt>Telefone</dt><dd>${esc(formatarTelefone(o.dados.cliente.telefone))}</dd>
+      <dt>Data</dt><dd>${data(o.emitido_em || o.criado_em)}</dd>
+      ${o.os ? `<dt>OS</dt><dd><a href="#/os/${o.os.id}">OS #${num4(o.os.numero)}</a></dd>` : ''}</dl></div>
+    ${ras ? '<div class="aviso amarelo">Rascunho: ainda pode ser editado. Ao emitir, os dados ficam preservados.</div>' : ''}
+    <div class="card"><h2>Itens</h2>${htmlItens(o.itens, false)}${htmlTotais(o)}
+      ${o.observacoes ? `<p style="white-space:pre-wrap;margin:12px 0 0"><b>Observações:</b> ${esc(o.observacoes)}</p>` : ''}</div>
+    <div class="botoes">
+      ${ras ? `<a class="btn primario inteiro" href="#/orcamentos/${id}/editar">${I.edit} Continuar editando</a>` : ''}
+      ${o.status !== 'cancelado' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>` : ''}
+      ${o.status !== 'cancelado' && !o.os ? `<button class="btn azul inteiro" id="conv">${I.os} Converter em ordem de serviço</button>` : ''}
+      <button class="btn" id="dup">Duplicar</button>
+      ${o.status !== 'cancelado' && !o.os ? '<button class="btn perigo" id="canc">Cancelar orçamento</button>' : ''}
+      ${ras ? '<button class="btn perigo inteiro" id="exc">Excluir rascunho</button>' : ''}
+      <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
+    </div>`, '#/orcamentos');
+  if (o.status !== 'cancelado') preCarregarPDF();
+
+  const garantirEmitido = async () => {
+    if (o.status !== 'rascunho') return true;
+    if (!o.itens.length) { toast('Adicione itens antes de enviar', 'erro'); return false; }
+    const ok = await confirmar('Emitir o orçamento?', 'Para gerar o documento, o orçamento será emitido e não poderá mais ser editado (você poderá duplicá-lo).', 'Emitir');
+    if (!ok) return false;
+    try {
+      await api(`/orcamentos/${id}/emitir`, { method: 'POST', body: { versao: o.versao } });
+      Object.assign(o, await api(`/orcamentos/${id}`));
+      return true;
+    } catch (e) { erroTela(e); return false; }
+  };
+  m.querySelector('#zap')?.addEventListener('click', async () => { if (await garantirEmitido()) { await compartilhar('orcamento', o); telaOrcamento(id); } });
+  m.querySelector('#pdf')?.addEventListener('click', async () => { if (await garantirEmitido()) { await compartilhar('orcamento', o, true); if (ras) telaOrcamento(id); } });
+  m.querySelector('#conv')?.addEventListener('click', async () => {
+    if (!(await confirmar('Converter em ordem de serviço?', 'Será criada uma nova OS com o mesmo cliente, veículo e itens. O orçamento continua disponível.', 'Criar OS'))) return;
+    try { const r = await api(`/orcamentos/${id}/converter`, { method: 'POST', body: { versao: o.versao } }); toast(r.ja_existia ? 'Esta OS já existia' : 'OS criada', 'ok'); location.hash = `#/os/${r.id}`; }
+    catch (e) { erroTela(e); }
+  });
+  m.querySelector('#dup').onclick = async () => {
+    try { const r = await api(`/orcamentos/${id}/duplicar`, { method: 'POST', body: {} }); toast(`Rascunho #${num4(r.numero)} criado`, 'ok'); location.hash = `#/orcamentos/${r.id}/editar`; }
+    catch (e) { erroTela(e); }
+  };
+  m.querySelector('#canc')?.addEventListener('click', async () => {
+    if (!(await confirmar('Cancelar este orçamento?', 'Ele continuará no histórico como cancelado.', 'Cancelar orçamento', 'perigo'))) return;
+    try { await api(`/orcamentos/${id}/cancelar`, { method: 'POST', body: {} }); telaOrcamento(id); } catch (e) { erroTela(e); }
+  });
+  m.querySelector('#exc')?.addEventListener('click', async () => {
+    if (!(await confirmar('Excluir este rascunho?', 'Esta ação não pode ser desfeita.', 'Excluir', 'perigo'))) return;
+    try { await api(`/orcamentos/${id}`, { method: 'DELETE' }); toast('Rascunho excluído', 'ok'); location.hash = '#/orcamentos'; } catch (e) { erroTela(e); }
+  });
+}
+
+function filtrosHTML(statusOpcoes) {
+  return `<div class="filtros">
+    <input class="inteiro" id="q" type="search" placeholder="Número, cliente, telefone, veículo ou placa" autocomplete="off">
+    ${statusOpcoes ? `<select class="inteiro" id="st">${statusOpcoes.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` : ''}
+    <div><label for="de">De</label><input id="de" type="date"></div><div><label for="ate">Até</label><input id="ate" type="date"></div>
+  </div>`;
+}
+
+async function telaOrcamentos() {
+  const m = tela('Orçamentos', `
+    <a class="btn primario bloco" href="#/orcamentos/novo" style="margin-bottom:14px">${I.mais} Novo orçamento</a>
+    ${filtrosHTML([['', 'Todas as situações'], ['rascunho', 'Rascunhos'], ['emitido', 'Emitidos'], ['cancelado', 'Cancelados']])}
+    <div class="card" id="res"></div>`);
+  const g = (s) => m.querySelector(s);
+  const carregar = listaPaginada(g('#res'), (p) => {
+    const qs = new URLSearchParams({ pagina: p });
+    if (g('#q').value.trim()) qs.set('q', g('#q').value.trim());
+    if (g('#st').value) qs.set('status', g('#st').value);
+    if (g('#de').value) qs.set('de', g('#de').value);
+    if (g('#ate').value) qs.set('ate', g('#ate').value);
+    return '/orcamentos?' + qs;
+  }, (d) => `<li><a class="linha" href="#/orcamentos/${d.id}"><div class="p"><b>#${num4(d.numero)} · ${esc(d.cliente)}</b>
+    <span>${data(d.criado_em)} · ${esc(d.modelo)} · ${esc(formatarPlaca(d.placa))}</span></div>
+    <div class="d">${moeda(d.total)}<div><span class="selo ${d.status}">${STATUS[d.status]}</span></div></div></a></li>`, 'Nenhum orçamento encontrado.');
+  g('#q').addEventListener('input', debounce(() => carregar(true)));
+  ['#st', '#de', '#ate'].forEach((s) => g(s).addEventListener('change', () => carregar(true)));
+  await carregar(true);
+}
+
+// ---------- ordens de serviço ----------
+async function abrirNovaOS(clienteId, veiculoId) {
+  if (!(await confirmar('Abrir ordem de serviço?', 'Será criada uma nova OS em andamento para este veículo.', 'Abrir OS'))) return;
+  try { const r = await api('/os', { method: 'POST', body: { cliente_id: clienteId, veiculo_id: veiculoId } }); toast(`OS #${num4(r.numero)} aberta`, 'ok'); location.hash = `#/os/${r.id}`; }
+  catch (e) { erroTela(e); }
+}
+
+async function telaNovaOS(params) {
+  const m = tela('Nova ordem de serviço', `
+    <div class="card"><h2>Cliente e veículo</h2><div id="cv"></div></div>
+    <button class="btn primario bloco" id="abrir">${I.os} Abrir ordem de serviço</button>`, '#/os');
+  const cv = blocoClienteVeiculo(m.querySelector('#cv'), {});
+  if (params.get('cliente')) await cv.carregarCliente(Number(params.get('cliente')), Number(params.get('veiculo')) || null);
+  m.querySelector('#abrir').onclick = async (e) => {
+    if (!cv.st.cliente) return toast('Selecione o cliente', 'erro');
+    if (!cv.st.veiculo_id) return toast('Selecione o veículo', 'erro');
+    e.target.disabled = true;
+    try { const r = await api('/os', { method: 'POST', body: { cliente_id: cv.st.cliente.id, veiculo_id: cv.st.veiculo_id } }); toast(`OS #${num4(r.numero)} aberta`, 'ok'); location.hash = `#/os/${r.id}`; }
+    catch (err) { e.target.disabled = false; erroTela(err); }
+  };
+}
+
+async function telaListaOS(params) {
+  const aba = params.get('aba') === 'historico' ? 'historico' : 'abertas';
+  const m = tela('Ordens de serviço', `
+    <a class="btn primario bloco" href="#/os/nova" style="margin-bottom:14px">${I.mais} Nova ordem de serviço</a>
+    <div class="abas"><button data-aba="abertas" class="${aba === 'abertas' ? 'on' : ''}">Em aberto</button><button data-aba="historico" class="${aba === 'historico' ? 'on' : ''}">Histórico</button></div>
+    <div id="filt" ${aba === 'abertas' ? 'hidden' : ''}>${filtrosHTML([['', 'Todas'], ['aberta', 'Em andamento'], ['finalizada', 'Finalizadas']])}</div>
+    <div class="card" id="res"></div>`);
+  m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => { location.hash = `#/os?aba=${b.dataset.aba}`; }));
+  const g = (s) => m.querySelector(s);
+  const carregar = listaPaginada(g('#res'), (p) => {
+    const qs = new URLSearchParams({ pagina: p });
+    if (aba === 'abertas') qs.set('status', 'aberta');
+    else {
+      if (g('#q').value.trim()) qs.set('q', g('#q').value.trim());
+      if (g('#st').value) qs.set('status', g('#st').value);
+      if (g('#de').value) qs.set('de', g('#de').value);
+      if (g('#ate').value) qs.set('ate', g('#ate').value);
+    }
+    return '/os?' + qs;
+  }, (d) => `<li><a class="linha" href="#/os/${d.id}"><div class="p"><b>OS #${num4(d.numero)} — ${esc(d.modelo)} — ${esc(formatarPlaca(d.placa))}</b>
+    <span>Cliente: ${esc(d.cliente)}</span>
+    <span>${aba === 'abertas' ? `Aberta em ${data(d.criado_em)} · atualizada ${dataHora(d.atualizado_em)}` : `Abertura ${data(d.criado_em)}${d.finalizada_em ? ' · Finalização ' + data(d.finalizada_em) : ''}`}</span></div>
+    <div class="d"><span class="muted" style="font-size:.78rem;font-weight:500">${d.status === 'aberta' ? 'Total parcial' : 'Total'}</span><br>${moeda(d.total)}
+    <div><span class="selo ${d.status}">${STATUS[d.status]}</span></div></div></a></li>`,
+  aba === 'abertas' ? 'Nenhuma OS em aberto.' : 'Nenhuma OS encontrada.');
+  if (aba === 'historico') {
+    g('#q').addEventListener('input', debounce(() => carregar(true)));
+    ['#st', '#de', '#ate'].forEach((s) => g(s).addEventListener('change', () => carregar(true)));
+  }
+  await carregar(true);
+}
+
+async function telaOS(id) {
+  const o = await api(`/os/${id}`);
+  const aberta = o.status === 'aberta';
+  const cli = o.dados.cliente, vei = o.dados.veiculo;
+  const m = tela(`OS #${num4(o.numero)}`, `
+    <div class="card"><h2>${esc(cli.nome)} <span class="selo ${o.status}">${STATUS[o.status]}</span></h2>
+      <dl class="dados">
+        <dt>Telefone</dt><dd><a href="tel:+55${esc(cli.telefone)}">${esc(formatarTelefone(cli.telefone))}</a></dd>
+        <dt>Veículo</dt><dd>${esc(vei.modelo)}</dd><dt>Placa</dt><dd>${esc(formatarPlaca(vei.placa))}</dd>
+        <dt>Abertura</dt><dd>${dataHora(o.criado_em)}</dd>
+        ${o.finalizada_em ? `<dt>Finalização</dt><dd>${dataHora(o.finalizada_em)}</dd>` : ''}
+        ${o.orcamento ? `<dt>Origem</dt><dd><a href="#/orcamentos/${o.orcamento.id}">Orçamento #${num4(o.orcamento.numero)}</a></dd>` : ''}
+      </dl></div>
+    ${aberta ? '<div class="aviso">Cada lançamento é salvo na hora. Pode sair desta tela: a OS continua aberta.</div>' : ''}
+    <div class="card"><h2>Lançamentos</h2>
+      ${htmlItens(o.itens, aberta)}
+      ${aberta ? `<div class="botoes" style="margin-top:6px"><button class="btn azul" id="addP">${I.mais} Adicionar peça</button><button class="btn azul" id="addM">${I.mais} Adicionar mão de obra</button></div>` : ''}
+      <div style="margin-top:12px">${htmlTotais(o)}</div></div>
+    <div class="card"><h2>Observações ${aberta ? `<button class="btn peq" id="obs">${I.edit} Editar</button>` : ''}</h2>
+      <p style="white-space:pre-wrap;margin:0" class="${o.observacoes ? '' : 'muted'}">${o.observacoes ? esc(o.observacoes) : 'Nenhuma observação.'}</p></div>
+    <div id="pixBox"></div>
+    <div class="botoes">
+      ${aberta ? `<button class="btn verde inteiro" id="fin">${I.ok} Finalizar ordem de serviço</button>` : ''}
+      <button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>
+      ${aberta && !o.itens.length ? '<button class="btn perigo inteiro" id="exc">Excluir OS vazia</button>' : ''}
+      ${!aberta && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
+      <a class="btn inteiro" href="#/os">Ver outras OS em aberto</a>
+      <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
+    </div>`, '#/os');
+  preCarregarPDF();
+  let versao = o.versao;
+
+  const recarregar = () => telaOS(id).catch(erroTela);
+  const falhaOS = (e) => { erroTela(e); if (e.dados?.codigo === 'conflito' || e.status === 400) setTimeout(recarregar, 1200); };
+  if (aberta) {
+    m.querySelector('#addP').onclick = async () => {
+      const it = await modalItem('peca'); if (!it) return;
+      try { await api(`/os/${id}/itens`, { method: 'POST', body: { versao, item: it } }); toast('Peça lançada', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
+    };
+    m.querySelector('#addM').onclick = async () => {
+      const it = await modalItem('mao_obra', null, { padraoModo: 'hora' }); if (!it) return;
+      try { await api(`/os/${id}/itens`, { method: 'POST', body: { versao, item: it } }); toast('Mão de obra lançada', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
+    };
+    m.addEventListener('click', async (e) => {
+      const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]');
+      if (ed) {
+        const it = o.itens[Number(ed.dataset.ed)];
+        const n = await modalItem(it.tipo, it); if (!n) return;
+        try { await api(`/os/${id}/itens/${it.id}`, { method: 'PUT', body: { versao, item: n } }); toast('Lançamento alterado', 'ok'); recarregar(); } catch (er) { falhaOS(er); }
+      }
+      if (del) {
+        const it = o.itens[Number(del.dataset.del)];
+        if (!(await confirmar('Remover este lançamento?', `${esc(it.descricao)} — ${moeda(it.total_centavos)}<br><span class="muted">A remoção fica registrada no histórico.</span>`, 'Remover', 'perigo'))) return;
+        try { await api(`/os/${id}/itens/${it.id}?versao=${versao}`, { method: 'DELETE' }); toast('Lançamento removido', 'ok'); recarregar(); } catch (er) { falhaOS(er); }
+      }
+    });
+    m.querySelector('#obs').onclick = () => modal(`<h3>Observações</h3><form id="fm"><div class="campo"><textarea name="obs" maxlength="1000" rows="5">${esc(o.observacoes)}</textarea></div>
+      <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Salvar</button></div></form>`,
+    (mm, fechar) => {
+      mm.querySelector('#fm').onsubmit = async (e) => {
+        e.preventDefault();
+        try { await api(`/os/${id}`, { method: 'PUT', body: { versao, observacoes: e.target.obs.value } }); fechar(); recarregar(); } catch (er) { fechar(); falhaOS(er); }
+      };
+    });
+    m.querySelector('#fin').onclick = async () => {
+      if (!o.itens.length) return toast('Adicione pelo menos um lançamento antes de finalizar', 'erro');
+      const pecas = o.itens.filter((i) => i.tipo === 'peca'), mao = o.itens.filter((i) => i.tipo === 'mao_obra');
+      const lista = (arr) => arr.map((i) => `<li>${esc(i.descricao)} — ${moeda(i.total_centavos)}</li>`).join('') || '<li class="muted">nenhum</li>';
+      const ok = await confirmar('Finalizar ordem de serviço?', `
+        <dl class="dados" style="margin-bottom:10px"><dt>Cliente</dt><dd>${esc(cli.nome)}</dd><dt>Veículo</dt><dd>${esc(vei.modelo)} — ${esc(formatarPlaca(vei.placa))}</dd></dl>
+        <b>Peças</b><ul style="margin:4px 0 8px;padding-left:18px">${lista(pecas)}</ul>
+        <b>Serviços</b><ul style="margin:4px 0 8px;padding-left:18px">${lista(mao)}</ul>
+        ${htmlTotais(o)}
+        <p class="muted" style="margin:10px 0 0">Depois de finalizada, a OS não pode mais ser alterada.</p>`, 'Confirmar finalização', 'verde');
+      if (!ok) return;
+      try { await api(`/os/${id}/finalizar`, { method: 'POST', body: { versao } }); toast('OS finalizada', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
+    };
+    m.querySelector('#exc')?.addEventListener('click', async () => {
+      if (!(await confirmar('Excluir esta OS vazia?', 'Ela não tem nenhum lançamento.', 'Excluir', 'perigo'))) return;
+      try { await api(`/os/${id}`, { method: 'DELETE' }); toast('OS excluída', 'ok'); location.hash = '#/os'; } catch (e) { erroTela(e); }
+    });
+  }
+  m.querySelector('#zap').onclick = () => compartilhar('os', o);
+  m.querySelector('#pdf').onclick = () => compartilhar('os', o, true);
+  m.querySelector('#reab')?.addEventListener('click', () => modal(`<h3>Reabrir OS finalizada</h3>
+    <p class="muted">Correção excepcional. Os dados da finalização ficam guardados no histórico.</p>
+    <form id="fm"><div class="campo"><label>Motivo *</label><textarea name="motivo" required maxlength="500"></textarea></div>
+    <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn perigo">Reabrir</button></div></form>`,
+  (mm, fechar) => {
+    mm.querySelector('#fm').onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api(`/admin/os/${id}/reabrir`, { method: 'POST', body: { motivo: e.target.motivo.value } }); fechar(); toast('OS reaberta', 'ok'); recarregar(); } catch (er) { erroTela(er); }
+    };
+  }));
+
+  // Pix na OS finalizada
+  if (!aberta && o.dados.pix && o.total > 0) {
+    try {
+      const { gerarPix, svgQR } = await import('./pix.js');
+      const codigo = gerarPix({ ...o.dados.pix, valorCentavos: o.total, txid: `OS${num4(o.numero)}` });
+      m.querySelector('#pixBox').innerHTML = `<div class="card pix"><h2>Pagamento via Pix</h2>${await svgQR(codigo)}
+        <p style="margin:0 0 8px"><b>${moeda(o.total)}</b> · ${esc(o.dados.pix.nome)}</p>
+        <textarea readonly id="cc">${esc(codigo)}</textarea>
+        <button class="btn bloco" id="copiar" style="margin-top:8px">Copiar código Pix</button>
+        <p class="ajuda">O sistema não confirma pagamentos. Confira o recebimento no seu banco.</p></div>`;
+      m.querySelector('#copiar').onclick = async () => {
+        try { await navigator.clipboard.writeText(codigo); toast('Código copiado', 'ok'); }
+        catch { const t = m.querySelector('#cc'); t.select(); document.execCommand('copy'); toast('Código copiado', 'ok'); }
+      };
+    } catch (e) { m.querySelector('#pixBox').innerHTML = `<div class="aviso amarelo">Pix: ${esc(e.message)}</div>`; }
+  }
+}
+
+// ---------- catálogo ----------
+async function telaCatalogo(params) {
+  const tipo = params.get('tipo') === 'servico' ? 'servico' : 'peca';
+  const lista = await api(`/catalogo?tipo=${tipo}`);
+  const m = tela('Peças e serviços', `
+    <div class="abas"><button data-t="peca" class="${tipo === 'peca' ? 'on' : ''}">Peças</button><button data-t="servico" class="${tipo === 'servico' ? 'on' : ''}">Serviços</button></div>
+    <button class="btn primario bloco" id="novo" style="margin-bottom:14px">${I.mais} Cadastrar ${tipo === 'peca' ? 'peça' : 'serviço'}</button>
+    <div class="campo"><input id="q" type="search" placeholder="Pesquisar" autocomplete="off"></div>
+    <div class="card"><ul class="lista" id="res"></ul></div>
+    <p class="ajuda">Estes itens servem para agilizar os lançamentos. Alterar um preço aqui não muda orçamentos e OS já feitos.</p>`);
+  const desenhar = () => {
+    const q = m.querySelector('#q').value.trim().toLowerCase();
+    const f = lista.filter((c) => !q || c.descricao.toLowerCase().includes(q));
+    m.querySelector('#res').innerHTML = f.length ? f.map((c) => `<li><button class="linha" data-id="${c.id}"><div class="p"><b>${esc(c.descricao)}</b></div>
+      <div class="d">${c.valor_centavos !== null ? moeda(c.valor_centavos) : '<span class="muted">sem valor</span>'}</div><span class="seta">›</span></button></li>`).join('')
+      : `<li class="vazio">${q ? 'Nada encontrado.' : 'Nenhum item cadastrado.'}</li>`;
+  };
+  m.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => (location.hash = `#/catalogo?tipo=${b.dataset.t}`)));
+  m.querySelector('#q').addEventListener('input', desenhar);
+  const editar = (c) => modal(`<h3>${c ? 'Editar' : 'Cadastrar'} ${tipo === 'peca' ? 'peça' : 'serviço'}</h3><form id="fm">
+      <div class="campo"><label>Descrição *</label><input name="descricao" required maxlength="200" value="${esc(c?.descricao)}"></div>
+      <div class="campo"><label>Valor padrão (R$)${tipo === 'peca' ? ' *' : ' — opcional'}</label><input name="valor" inputmode="decimal" placeholder="0,00" value="${c ? centavosParaTexto(c.valor_centavos) : ''}" ${tipo === 'peca' ? 'required' : ''}></div>
+      <div class="botoes">${c ? '<button type="button" class="btn perigo" id="rm">Remover</button>' : '<button type="button" class="btn" data-fechar>Cancelar</button>'}<button class="btn primario">Salvar</button></div></form>`,
+  (mm, fechar) => {
+    mm.querySelector('#fm').onsubmit = async (e) => {
+      e.preventDefault();
+      const d = form(e.target);
+      if (d.valor && paraCentavos(d.valor) === null) return toast('Valor inválido', 'erro');
+      try { await api(c ? `/catalogo/${c.id}` : '/catalogo', { method: c ? 'PUT' : 'POST', body: { ...d, tipo } }); fechar(); toast('Salvo', 'ok'); telaCatalogo(params); }
+      catch (er) { erroTela(er); }
+    };
+    mm.querySelector('#rm')?.addEventListener('click', async () => {
+      fechar();
+      if (!(await confirmar('Remover do cadastro?', 'Orçamentos e OS já feitos não são alterados.', 'Remover', 'perigo'))) return;
+      try { await api(`/catalogo/${c.id}`, { method: 'DELETE' }); toast('Removido', 'ok'); telaCatalogo(params); } catch (er) { erroTela(er); }
+    });
+  });
+  m.querySelector('#novo').onclick = () => editar(null);
+  m.querySelector('#res').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) editar(lista.find((c) => c.id === Number(b.dataset.id))); });
+  desenhar();
+}
+
+// ---------- configurações ----------
+async function telaConfig() {
+  const c = await api('/config');
+  cacheConfig = c;
+  const m = tela('Configurações', `
+    <form id="f">
+      <div class="card"><h2>Dados da oficina</h2>
+        <div class="campo"><label>Nome da oficina *</label><input name="oficina_nome" required maxlength="80" value="${esc(c.oficina_nome)}"></div>
+        <div class="campo"><label>Nome do responsável</label><input name="oficina_responsavel" maxlength="80" value="${esc(c.oficina_responsavel)}"></div>
+        <div class="campo"><label>Endereço</label><input name="oficina_endereco" maxlength="160" value="${esc(c.oficina_endereco)}"></div>
+        <div class="campo"><label>Telefone / WhatsApp</label><input name="oficina_telefone" type="tel" inputmode="tel" value="${esc(c.oficina_telefone ? formatarTelefone(c.oficina_telefone) : '')}"></div>
+        <div class="campo"><label>CPF/CNPJ (opcional)</label><input name="oficina_documento" inputmode="numeric" value="${esc(c.oficina_documento)}"></div>
+      </div>
+      <div class="card"><h2>Mão de obra</h2>
+        <div class="campo"><label>Valor padrão da hora (R$) *</label><input name="valor_hora" inputmode="decimal" required value="${centavosParaTexto(c.valor_hora_centavos ?? 0)}"></div>
+      </div>
+      <div class="card"><h2>Pix</h2>
+        <p class="ajuda" style="margin-top:0">Usado no QR Code das OS finalizadas. Deixe a chave em branco para não mostrar Pix.</p>
+        <div class="campo"><label>Tipo de chave</label><select name="pix_tipo">${Object.entries(PIX_TIPOS).map(([k, v]) => `<option value="${k}" ${c.pix_tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="campo"><label>Chave Pix</label><input name="pix_chave" maxlength="100" autocapitalize="none" value="${esc(c.pix_chave)}"></div>
+        <div class="campo"><label>Nome do titular</label><input name="pix_nome" maxlength="60" value="${esc(c.pix_nome)}"><div class="ajuda">Até 25 letras, sem acentos (ajustado automaticamente).</div></div>
+        <div class="campo"><label>Cidade do titular</label><input name="pix_cidade" maxlength="40" value="${esc(c.pix_cidade)}"><div class="ajuda">Até 15 letras.</div></div>
+      </div>
+      <p class="ajuda">As alterações valem para novos documentos. Documentos já emitidos não mudam.</p>
+      <button class="btn primario bloco">Salvar configurações</button>
+    </form>
+    <form id="fs" class="card" style="margin-top:14px"><h2>Segurança</h2>
+      <div class="campo"><label>Senha atual</label><input name="atual" type="password" required autocomplete="current-password"></div>
+      <div class="campo"><label>Nova senha</label><input name="nova" type="password" required minlength="8" autocomplete="new-password"><div class="ajuda">Mínimo de 8 caracteres.</div></div>
+      <button class="btn bloco">Alterar senha</button>
+    </form>`);
+  m.querySelector('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    try { const r = await api('/config', { method: 'PUT', body: form(e.target) }); cacheConfig = null; toast('Configurações salvas', 'ok'); if (r.config) telaConfig(); }
+    catch (er) { erroTela(er); }
+  };
+  m.querySelector('#fs').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/senha', { method: 'POST', body: form(e.target) }); e.target.reset(); toast('Senha alterada', 'ok'); } catch (er) { erroTela(er); }
+  };
+}
+
+// ---------- administração BRAWIX ----------
+async function telaAdmin() {
+  if (eu?.perfil !== 'admin') { location.hash = '#/'; return; }
+  const [usuarios, est, hist] = await Promise.all([api('/admin/usuarios'), api('/admin/estatisticas'), api('/admin/historico')]);
+  const of = usuarios.find((u) => u.perfil === 'oficina');
+  const m = tela('Administração BRAWIX', `
+    <div class="card"><h2>Acesso do mecânico</h2>
+      ${of ? `<dl class="dados"><dt>Nome</dt><dd>${esc(of.nome)}</dd><dt>Usuário</dt><dd>${esc(of.login)}</dd><dt>E-mail</dt><dd>${esc(of.email || '—')}</dd>
+        <dt>Situação</dt><dd>${of.ativo ? 'Ativo' : 'Bloqueado'}</dd><dt>Último acesso</dt><dd>${of.ultimo_login ? dataHora(of.ultimo_login) : '—'}</dd></dl>
+        <button class="btn bloco" id="edUser" style="margin-top:12px">Editar / redefinir senha</button>`
+      : `<p class="muted">Ainda não existe usuário da oficina.</p><button class="btn primario bloco" id="novoUser">Criar acesso do mecânico</button>`}
+    </div>
+    <div class="card"><h2>Uso do banco</h2><dl class="dados">${Object.entries(est).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></div>
+    <div class="card"><h2>Histórico de alterações</h2><ul class="lista">${hist.itens.map((h) => `<li><div class="linha" style="cursor:default"><div class="p">
+      <b>${esc(h.entidade)} ${h.entidade_id ?? ''} · ${esc(h.acao)}</b><span>${dataHora(h.criado_em)} · ${esc(h.usuario || '')}</span></div></div></li>`).join('') || '<li class="vazio">Sem registros.</li>'}</ul></div>`);
+  const editar = (u) => modal(`<h3>${u ? 'Editar acesso' : 'Criar acesso do mecânico'}</h3><form id="fm">
+      <div class="campo"><label>Nome *</label><input name="nome" required value="${esc(u?.nome)}"></div>
+      <div class="campo"><label>Usuário *</label><input name="login" required autocapitalize="none" value="${esc(u?.login)}"></div>
+      <div class="campo"><label>E-mail (opcional, também serve para login)</label><input name="email" type="email" value="${esc(u?.email)}"></div>
+      <div class="campo"><label>${u ? 'Nova senha (deixe em branco para manter)' : 'Senha *'}</label><input name="senha" type="password" ${u ? '' : 'required'} minlength="8" autocomplete="new-password"></div>
+      ${u ? `<div class="campo"><label><input type="checkbox" name="ativo" ${u.ativo ? 'checked' : ''} style="width:auto;min-height:0;margin-right:8px">Acesso ativo</label></div>` : ''}
+      <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Salvar</button></div></form>`,
+  (mm, fechar) => {
+    mm.querySelector('#fm').onsubmit = async (e) => {
+      e.preventDefault();
+      const d = form(e.target);
+      if (u) d.ativo = e.target.ativo.checked;
+      try { await api(u ? `/admin/usuarios/${u.id}` : '/admin/usuarios', { method: u ? 'PUT' : 'POST', body: d }); fechar(); toast('Acesso salvo', 'ok'); telaAdmin(); }
+      catch (er) { erroTela(er); }
+    };
+  });
+  m.querySelector('#edUser')?.addEventListener('click', () => editar(of));
+  m.querySelector('#novoUser')?.addEventListener('click', () => editar(null));
+}
+
+// ---------- roteador ----------
+let rotaAnterior = location.hash;
+async function rotear() {
+  if (!eu) return;
+  const [caminho, qs] = (location.hash.slice(1) || '/').split('?');
+  const params = new URLSearchParams(qs || '');
+  const p = caminho.split('/').filter(Boolean);
+  rotaAnterior = location.hash;
+  sujo = null;
+  document.querySelectorAll('.modal-fundo').forEach((x) => x.remove());
+  document.body.style.overflow = '';
+  try {
+    if (!p.length) return await telaInicio();
+    if (p[0] === 'clientes' && !p[1]) return await telaClientes();
+    if (p[0] === 'clientes') return await telaCliente(Number(p[1]));
+    if (p[0] === 'veiculos') return await telaVeiculo(Number(p[1]));
+    if (p[0] === 'catalogo') return await telaCatalogo(params);
+    if (p[0] === 'orcamentos' && !p[1]) return await telaOrcamentos();
+    if (p[0] === 'orcamentos' && p[1] === 'novo') return await telaOrcamentoForm(null, params);
+    if (p[0] === 'orcamentos' && p[2] === 'editar') return await telaOrcamentoForm(Number(p[1]), params);
+    if (p[0] === 'orcamentos') return await telaOrcamento(Number(p[1]));
+    if (p[0] === 'os' && !p[1]) return await telaListaOS(params);
+    if (p[0] === 'os' && p[1] === 'nova') return await telaNovaOS(params);
+    if (p[0] === 'os') return await telaOS(Number(p[1]));
+    if (p[0] === 'config') return await telaConfig();
+    if (p[0] === 'admin') return await telaAdmin();
+    location.hash = '#/';
+  } catch (e) {
+    if (e?.status === 401) return;
+    tela('Ops', `<div class="card vazio">${esc(e.message)}<br><br><a class="btn" href="#/">Voltar ao início</a></div>`);
+  }
+}
+
+window.addEventListener('hashchange', async (e) => {
+  if (sujo && sujo()) {
+    const destino = location.hash;
+    history.replaceState(null, '', rotaAnterior || '#/');
+    if (await confirmar('Sair sem salvar?', 'Existem alterações neste orçamento que ainda não foram salvas.', 'Sair sem salvar', 'perigo')) {
+      sujo = null; location.hash = destino;
+    }
+    return;
+  }
+  rotear();
+});
+window.addEventListener('beforeunload', (e) => { if (sujo && sujo()) { e.preventDefault(); e.returnValue = ''; } });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+(async function iniciar() {
+  try {
+    const r = await fetch('/api/me', { credentials: 'same-origin' });
+    if (r.ok) { eu = await r.json(); rotear(); } else telaLogin();
+  } catch {
+    $app.innerHTML = '<div class="carregando">Sem conexão com o servidor. Verifique a internet e recarregue.</div>';
+  }
+})();
