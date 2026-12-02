@@ -74,12 +74,16 @@ class ApiErro extends Error {
 }
 
 /** Chamada à API. Só mostra "Salvo" depois da confirmação do servidor. */
+const preCarga = new Map(); // respostas pedidas antecipadamente (usadas uma única vez)
+
 async function api(caminho, { method = 'GET', body } = {}) {
   const escrita = method !== 'GET';
   if (escrita) estado('Salvando…');
   let r;
   try {
-    r = await fetch('/api' + caminho, {
+    const pre = !escrita && preCarga.get(caminho);
+    if (pre) preCarga.delete(caminho);
+    r = pre ? await pre : await fetch('/api' + caminho, {
       method, credentials: 'same-origin',
       headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(escrita ? { 'x-app': 'oficina' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -761,7 +765,7 @@ async function telaOrcamento(id) {
 
 function filtrosHTML(statusOpcoes) {
   return `<div class="filtros">
-    <input class="inteiro" id="q" type="search" placeholder="Número, cliente, telefone, veículo ou placa" autocomplete="off">
+    <input class="inteiro" id="q" type="search" placeholder="Buscar nº, cliente, telefone ou placa" autocomplete="off">
     ${statusOpcoes ? `<select class="inteiro" id="st">${statusOpcoes.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>` : ''}
     <div><label for="de">De</label><input id="de" type="date"></div><div><label for="ate">Até</label><input id="ate" type="date"></div>
   </div>`;
@@ -1513,7 +1517,7 @@ async function telaDespesas(params) {
   async function carregar() {
     m.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b.dataset.p === st.periodo));
     g('#pers').hidden = st.periodo !== 'personalizado';
-    if (st.periodo !== 'personalizado') [st.de, st.ate] = periodoDe(st.periodo);
+    if (st.periodo !== 'personalizado' || !st.de || !st.ate) [st.de, st.ate] = periodoDe(st.periodo === 'personalizado' ? 'mes' : st.periodo);
     g('#de').value = st.de; g('#ate').value = st.ate; g('#fcat').value = st.cat;
     const q = new URLSearchParams({ periodo: st.periodo }); if (st.cat) q.set('categoria', st.cat);
     if (st.periodo === 'personalizado') { q.set('de', st.de); q.set('ate', st.ate); }
@@ -1662,7 +1666,7 @@ async function telaRelatorios(params) {
     g('#todos').hidden = !st.cliente;
     m.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b.dataset.p === st.periodo));
     g('#pers').hidden = st.periodo !== 'personalizado';
-    if (st.periodo !== 'personalizado') [st.de, st.ate] = periodoDe(st.periodo);
+    if (st.periodo !== 'personalizado' || !st.de || !st.ate) [st.de, st.ate] = periodoDe(st.periodo === 'personalizado' ? 'mes' : st.periodo);
     g('#de').value = st.de; g('#ate').value = st.ate;
     g('#txtPer').textContent = `Ordens finalizadas de ${dataLocal(st.de)} a ${dataLocal(st.ate)} (horário de Brasília)`;
   };
@@ -1893,12 +1897,37 @@ window.addEventListener('hashchange', async (e) => {
 });
 window.addEventListener('beforeunload', (e) => { if (sujo && sujo()) { e.preventDefault(); e.returnValue = ''; } });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// ---------- atualização do app (service worker) ----------
+function avisarAtualizacao(sw) {
+  if (document.getElementById('aviso-versao')) return;
+  const b = document.createElement('button');
+  b.id = 'aviso-versao'; b.className = 'aviso-versao';
+  b.innerHTML = 'Nova versão disponível · <b>Atualizar</b>';
+  b.onclick = () => {
+    if (sujo && sujo() && !confirm('Há alterações não salvas. Atualizar mesmo assim?')) return;
+    sw.postMessage('atualizar');
+  };
+  document.body.appendChild(b);
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then((reg) => {
+    const verificar = (sw) => sw && sw.addEventListener('statechange', () => { if (sw.state === 'installed' && navigator.serviceWorker.controller) avisarAtualizacao(sw); });
+    if (reg.waiting && navigator.serviceWorker.controller) avisarAtualizacao(reg.waiting);
+    reg.addEventListener('updatefound', () => verificar(reg.installing));
+    // confere se há versão nova ao voltar para o app
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let recarregou = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!recarregou && document.getElementById('aviso-versao')) { recarregou = true; location.reload(); } });
+}
 
 (async function iniciar() {
   try {
+    // na tela inicial, já pede os dados dela junto com a sessão (uma ida ao servidor a menos)
+    const ehInicio = !location.hash || location.hash === '#' || location.hash === '#/';
+    if (ehInicio) preCarga.set('/inicio', fetch('/api/inicio', { credentials: 'same-origin' }));
     const r = await fetch('/api/me', { credentials: 'same-origin' });
-    if (r.ok) { eu = await r.json(); rotear(); } else telaLogin();
+    if (r.ok) { eu = await r.json(); rotear(); } else { preCarga.clear(); telaLogin(); }
   } catch {
     $app.innerHTML = '<div class="carregando">Sem conexão com o servidor. Verifique a internet e recarregue.</div>';
   }

@@ -25,7 +25,7 @@ async def login(pg, u, s):
     await pg.wait_for_selector('#login')
     await pg.fill('#login', u); await pg.fill('#senha', s)
     await pg.click('button:has-text("Entrar")')
-    await pg.wait_for_selector('.opcoes')
+    await pg.wait_for_selector('.tiles')
 
 async def baixar_pdf(pg, seletor, nome):
     async with pg.expect_download() as d:

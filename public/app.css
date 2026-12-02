@@ -23,8 +23,11 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; min-height: 100%; }
-body { padding-bottom: env(safe-area-inset-bottom); }
+html { margin: 0; min-height: 100%; background: linear-gradient(180deg, var(--marinho) 0 50%, var(--fundo) 50% 100%); }
+body { margin: 0; min-height: 100vh; background: var(--fundo); padding-bottom: env(safe-area-inset-bottom); }
+/* faixa da barra de status do iPhone (app instalado) sempre azul-marinho */
+body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); background: var(--marinho); z-index: 40; pointer-events: none; }
+a, button, input, select, textarea, label, summary { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 a { color: var(--azul); }
 button, input, select, textarea { font: inherit; color: inherit; }
 .carregando { padding: 48px 16px; text-align: center; color: var(--cinza); }
@@ -182,6 +185,16 @@ input, select, textarea {
   padding: 12px; min-height: 50px; font-size: 16px; /* 16px evita zoom no iPhone */
 }
 textarea { min-height: 84px; resize: vertical; }
+/* campos em grade nunca estouram a coluna (datas e selects do iPhone têm largura mínima própria) */
+.grade2 > *, .filtros > *, .botoes > *, .seletor > *, .resumo-grade > * { min-width: 0; }
+input[type="date"], input[type="time"] {
+  -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; width: 100%;
+  min-height: 50px; line-height: 1.25; text-align: left; background: #fff;
+}
+input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"]::-webkit-calendar-picker-indicator { opacity: .6; }
+select { -webkit-appearance: none; appearance: none; padding-right: 38px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364707d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center / 18px; }
 input:focus, select:focus, textarea:focus { outline: 3px solid rgba(37,99,235,.25); border-color: var(--azul); }
 input[readonly] { background: #f5f7fa; }
 .campo { margin-bottom: 14px; }
@@ -277,3 +290,6 @@ input[readonly] { background: #f5f7fa; }
 .mais-det { cursor: pointer; color: var(--azul); font-weight: 600; padding: 6px 0; }
 details { margin-bottom: 12px; }
 .totais .muted span { color: var(--cinza); }
+
+.aviso-versao { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 65;
+  border: 0; border-radius: 999px; background: var(--marinho); color: #fff; padding: 12px 18px; font-size: .92rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); cursor: pointer; }

@@ -1,0 +1,21 @@
+# Cabeçalhos dos arquivos estáticos (servidos direto pela borda da Cloudflare, sem passar pelo Worker).
+# As rotas /api/* recebem os mesmos cabeçalhos de segurança pelo Worker (src/index.ts).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+
+# bibliotecas e imagens com nome fixo por versão: cache longo
+/vendor/*
+  Cache-Control: public, max-age=2592000
+/icons/*
+  Cache-Control: public, max-age=31536000, immutable
+/logo.webp
+  Cache-Control: public, max-age=604800
+
+# o service worker sempre conferido no servidor (é ele que detecta versão nova)
+/sw.js
+  Cache-Control: no-cache
