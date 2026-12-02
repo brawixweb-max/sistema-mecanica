@@ -169,7 +169,7 @@ async function enviarComDuplicidade(caminho, method, body, descrever) {
 // ---------- login ----------
 function telaLogin() {
   $app.innerHTML = `
-    <div class="tela-login"><form id="f" class="card" autocomplete="on">
+    <div class="tela-login">${htmlMarca('Oficina', 'login')}<form id="f" class="card" autocomplete="on">
       <h1>Entrar</h1><p class="muted" style="margin:0 0 18px">Sistema da oficina</p>
       <div class="campo"><label for="login">Usuário ou e-mail</label><input id="login" name="login" required autocapitalize="none" autocomplete="username"></div>
       <div class="campo"><label for="senha">Senha</label><input id="senha" name="senha" type="password" required autocomplete="current-password"></div>
@@ -177,6 +177,7 @@ function telaLogin() {
       <button class="btn primario bloco">Entrar</button>
       <p class="ajuda" style="text-align:center;margin-top:14px">Esqueceu a senha? Fale com o suporte BRAWIX.</p>
     </form></div>`;
+  ligarMarca($app);
   const f = document.getElementById('f');
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -194,23 +195,46 @@ function telaLogin() {
 }
 
 // ---------- início ----------
+function saudacao() {
+  const h = Number(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }).format(new Date()));
+  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+}
+
+/** Logo da oficina (public/logo.webp). Se não existir, mostra o nome cadastrado. */
+function htmlMarca(nome, classe = '') {
+  return `<div class="marca-oficina ${classe}"><img src="/logo.webp" alt="${esc(nome)}" width="360" height="368" decoding="async">
+    <span class="marca-nome" hidden>${esc(nome)}</span></div>`;
+}
+function ligarMarca(raiz) {
+  const img = raiz.querySelector('.marca-oficina img');
+  if (!img) return;
+  const falhou = () => { img.hidden = true; raiz.querySelector('.marca-nome').hidden = false; };
+  if (img.complete && !img.naturalWidth) falhou(); else img.addEventListener('error', falhou);
+}
+
 async function telaInicio() {
   const r = await api('/inicio');
   document.title = r.oficina_nome;
+  const tile = (href, ic, titulo, sub, classe = '', extra = '') =>
+    `<a class="tile ${classe}" href="${href}"><span class="ic">${ic}</span><b>${titulo}</b>${sub ? `<small>${sub}</small>` : ''}${extra}</a>`;
   $app.innerHTML = `
     <div class="inicio">
-      <p class="oficina">${esc(r.oficina_nome)}</p>
-      <p class="pergunta">O que deseja fazer?</p>
-      <nav class="opcoes">
-        <a class="opcao principal" href="#/orcamentos/novo"><span class="ic">${I.orc}</span><span><b>Novo orçamento</b><small>Proposta para o cliente</small></span></a>
-        <a class="opcao principal" href="#/os"><span class="ic">${I.os}</span><span><b>Ordens de serviço</b>
-          <small class="${r.os_abertas ? 'aberto' : ''}">${r.os_abertas ? `${r.os_abertas} em aberto` : 'Nenhuma em aberto'}</small></span></a>
-        <a class="opcao" href="#/clientes"><span class="ic">${I.cli}</span><span><b>Clientes e veículos</b><small>Cadastro e histórico</small></span></a>
-        <a class="opcao" href="#/catalogo"><span class="ic">${I.pecas}</span><span><b>Peças e serviços</b><small>Itens usados com frequência</small></span></a>
-        <a class="opcao" href="#/recebimentos"><span class="ic">${I.dinheiro}</span><span><b>Recebimentos</b><small>Pagamentos, parciais e adiantamentos</small></span></a>
-        <a class="opcao" href="#/despesas"><span class="ic">${I.despesa}</span><span><b>Despesas</b><small>Gastos da oficina</small></span></a>
-        <a class="opcao" href="#/relatorios"><span class="ic">${I.rel}</span><span><b>Relatórios e cobranças</b>
-          <small class="${r.a_receber?.quantidade ? 'aberto' : ''}">${r.a_receber?.quantidade ? `${moeda(r.a_receber.total)} a receber` : 'Nada pendente de recebimento'}</small></span></a>
+      <header class="hero">
+        ${htmlMarca(r.oficina_nome)}
+        <p class="saud">${saudacao()}! <span>O que deseja fazer?</span></p>
+        <div class="hero-info">
+          <a href="#/os"><b>${r.os_abertas}</b> OS em aberto</a>
+          <a href="#/relatorios"><b>${moeda(r.a_receber?.total || 0)}</b> a receber</a>
+        </div>
+      </header>
+      <nav class="tiles">
+        ${tile('#/orcamentos/novo', I.orc, 'Novo orçamento', 'Proposta para o cliente', 'destaque')}
+        ${tile('#/os', I.os, 'Ordens de serviço', r.os_abertas ? `${r.os_abertas} em aberto` : 'Nenhuma em aberto', 'destaque azul', r.os_abertas ? `<span class="badge">${r.os_abertas}</span>` : '')}
+        ${tile('#/clientes', I.cli, 'Clientes e veículos', 'Cadastro e histórico')}
+        ${tile('#/recebimentos', I.dinheiro, 'Recebimentos', 'Pagamentos e adiantamentos')}
+        ${tile('#/despesas', I.despesa, 'Despesas', 'Gastos da oficina')}
+        ${tile('#/catalogo', I.pecas, 'Peças e serviços', 'Itens frequentes')}
+        ${tile('#/relatorios', I.rel, 'Relatórios e cobranças', r.a_receber?.quantidade ? `${moeda(r.a_receber.total)} a receber` : 'Nada pendente', 'largo')}
       </nav>
       <a class="link-sec" href="#/orcamentos">Consultar orçamentos salvos ›</a>
       <div class="rodape-inicio">
@@ -219,6 +243,7 @@ async function telaInicio() {
         <button class="btn perigo" id="sair">Sair</button>
       </div>
     </div>`;
+  ligarMarca($app);
   document.getElementById('sair').onclick = async () => {
     try { await api('/logout', { method: 'POST' }); } catch { /* ignora */ }
     eu = null; location.hash = '#/'; telaLogin();
