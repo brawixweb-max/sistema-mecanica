@@ -222,8 +222,8 @@ async function telaInicio() {
       <header class="hero">
         ${htmlMarca(r.oficina_nome)}
         <div class="hero-info">
-          <a href="#/os"><b>${r.os_abertas}</b> OS em aberto</a>
-          <a href="#/relatorios"><b>${moeda(r.a_receber?.total || 0)}</b> a receber</a>
+          <a href="#/os"><span class="rot">OS em aberto</span><b>${r.os_abertas}</b></a>
+          <a href="#/relatorios"><span class="rot">A receber</span><b>${moeda(r.a_receber?.total || 0)}</b></a>
         </div>
       </header>
       <nav class="tiles">
