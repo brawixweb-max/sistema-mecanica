@@ -131,7 +131,7 @@ async def main():
         await pg.click('#selCli'); await pg.wait_for_selector('.modal #q'); await pg.fill('.modal #q', 'BR Ve'); await pg.wait_for_timeout(700)
         await pg.click('.modal [data-id]'); await pg.wait_for_selector('.barra-sel')
         await pg.click('.chip[data-p="semana"]'); await pg.wait_for_timeout(900)
-        await pg.click('.chip[data-p="30d"]'); await pg.wait_for_selector('.barra-sel')
+        await pg.click('.chip[data-p="mes"]'); await pg.wait_for_selector('.barra-sel')
         await shot(pg, 'r05-fechamento-cliente', True)
         resultado['pdf_fechamento_kb'] = round(await baixar_pdf(pg, '#pdf', 'fechamento-br.pdf') / 1024, 1)
         # desmarca uma OS e confere o total selecionado
@@ -139,7 +139,7 @@ async def main():
         await pg.locator('[data-sel]').first.uncheck(); await pg.wait_for_timeout(300)
         n_depois = await pg.eval_on_selector_all('[data-sel]:checked', 'e => e.length')
         assert n_depois == n_antes - 1, (n_antes, n_depois)
-        await pg.click('#tudo'); await pg.wait_for_timeout(300)
+        await pg.locator('[data-sel]').first.check(); await pg.wait_for_timeout(300)
         # enviar por e-mail (provedor falso local)
         await pg.click('#email'); await pg.wait_for_selector('.modal h3:has-text("Enviar relatório")'); await shot(pg, 'r06-confirmar-email')
         await pg.click('.modal #ok'); await pg.wait_for_selector('#toast.ok:has-text("E-mail enviado")', timeout=15000)
@@ -152,6 +152,7 @@ async def main():
         await pg.wait_for_timeout(1200); await shot(pg, 'r09-apos-recebimento', True)
         resultado['pendente_apos_receber'] = (await pg.inner_text('.resumo-grade .amarelo b')).replace('\xa0', ' ')
         # cliente sem e-mail → aviso de cadastro
+        await pg.click('#todos'); await pg.wait_for_selector('#selCli')
         await pg.click('#selCli'); await pg.wait_for_selector('.modal #q'); await pg.fill('.modal #q', 'joao'); await pg.wait_for_timeout(700)
         await pg.click('.modal [data-id]'); await pg.wait_for_selector('.barra-sel')
         await pg.click('#email'); await pg.wait_for_selector('.modal h3:has-text("Cliente sem e-mail")'); await shot(pg, 'r10-cliente-sem-email')
@@ -211,7 +212,7 @@ async def main():
         resultado['pdf_despesas_kb'] = round(await baixar_pdf(pg, '#pdf', 'despesas.pdf') / 1024, 1)
         await pg.click('[data-d]'); await pg.wait_for_selector('.modal #exc'); await shot(pg, 'f13-editar-despesa'); await pg.click('.modal-fundo', position={'x': 5, 'y': 5})
         # relatórios ampliados
-        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('text=Recebido − despesas')
+        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('text=Mais detalhes')
         await shot(pg, 'f14-relatorio-geral', True)
         resultado['pdf_relatorio_geral_etapa3_kb'] = round(await baixar_pdf(pg, '#pdf', 'relatorio-geral-etapa3.pdf') / 1024, 1)
 

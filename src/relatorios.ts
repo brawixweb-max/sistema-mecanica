@@ -96,7 +96,7 @@ export async function relatorio(c: Ctx) {
     creditosDisponiveis(c.env, clienteId),
     // relação de OS com pagamento pendente ou parcial (todas as datas)
     c.env.DB.prepare(
-      `SELECT o.id, o.numero, o.total, o.pago_centavos, o.total - o.pago_centavos AS saldo, o.finalizada_em, c.nome AS cliente, v.modelo, v.placa
+      `SELECT o.id, o.numero, o.cliente_id, o.total, o.pago_centavos, o.total - o.pago_centavos AS saldo, o.finalizada_em, c.nome AS cliente, v.modelo, v.placa
        FROM ordens_servico o JOIN clientes c ON c.id = o.cliente_id JOIN veiculos v ON v.id = o.veiculo_id
        WHERE o.status = 'finalizada' AND o.total > o.pago_centavos ${clienteId ? 'AND o.cliente_id = ?' : ''}
        ORDER BY o.finalizada_em LIMIT 200`,

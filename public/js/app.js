@@ -1656,6 +1656,7 @@ function periodoDe(chave) {
   return null;
 }
 const PERIODOS = [['hoje', 'Hoje'], ['semana', 'Semana'], ['mes', 'Mês'], ['7d', '7 dias'], ['30d', '30 dias'], ['personalizado', 'Datas']];
+const PERIODOS_REL = [['hoje', 'Hoje'], ['semana', 'Semana'], ['mes', 'Mês'], ['personalizado', 'Datas']];
 
 function resumoDe(ordens) {
   const r = { quantidade: 0, total_pecas: 0, total_mao_obra: 0, total: 0, recebido: 0, pendente: 0 };
@@ -1676,7 +1677,8 @@ function htmlDetalhesRelatorio(d, um) {
     <div class="totais">${linha('Pagamentos de OS', moeda(rc.recebimentos_os))}${linha('Adiantamentos', moeda(rc.adiantamentos))}${rc.creditos_utilizados ? linha('Crédito usado em OS', moeda(rc.creditos_utilizados), 'muted') : ''}</div>
     ${d.creditos.total ? `<div class="grupo">Crédito de clientes</div><div class="totais">${um ? linha('Disponível', moeda(d.creditos.total))
       : d.creditos.clientes.map((c) => linha(`<a href="#/clientes/${c.cliente_id}">${esc(c.nome)}</a>`, moeda(c.credito))).join('')}</div>` : ''}
-    ${desp && desp.por_categoria.length ? `<div class="grupo">Despesas <a href="#/despesas?periodo=personalizado&de=${d.periodo.de}&ate=${d.periodo.ate}" style="font-weight:600">ver ›</a></div>
+    ${desp ? `<div class="grupo">Despesas e saldo</div><div class="totais">${linha('Despesas', moeda(desp.total))}${linha('Entrou − despesas', `<span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span>`, 'g')}</div>` : ''}
+    ${desp && desp.por_categoria.length ? `<div class="grupo">Despesas por categoria <a href="#/despesas?periodo=personalizado&de=${d.periodo.de}&ate=${d.periodo.ate}" style="font-weight:600">ver ›</a></div>
       <div class="totais">${desp.por_categoria.map((c) => linha(esc(c.categoria), moeda(c.total))).join('')}</div>` : ''}
     ${d.em_andamento.quantidade ? `<div class="grupo">Em andamento (não entram nos totais)</div>
       <ul class="lista">${d.em_andamento.ordens.slice(0, 20).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${esc(o.modelo)}</b>
@@ -1696,12 +1698,8 @@ async function telaRelatorios(params) {
     st.cliente = { id: c.id, nome: c.nome };
   }
   const m = tela('Relatórios e cobranças', `
-    <div class="card">
-      <div class="campo"><label>Cliente</label>
-        <div class="seletor"><button type="button" class="escolha" id="selCli"><span></span><span class="seta">›</span></button>
-        <button type="button" class="btn" id="todos" title="Todos os clientes">Todos</button></div></div>
-      <label>Período</label>
-      <div class="chips" id="chips">${PERIODOS.map(([k, t]) => `<button type="button" class="chip" data-p="${k}">${t}</button>`).join('')}</div>
+    <div class="card filtro-rel">
+      <div class="chips" id="chips">${PERIODOS_REL.map(([k, t]) => `<button type="button" class="chip" data-p="${k}">${t}</button>`).join('')}</div>
       <div class="grade2" id="pers" style="margin-top:10px">
         <div class="campo"><label for="de">De</label><input id="de" type="date"></div>
         <div class="campo"><label for="ate">Até</label><input id="ate" type="date"></div>
@@ -1711,8 +1709,6 @@ async function telaRelatorios(params) {
   const g = (x) => m.querySelector(x);
 
   const desenharFiltros = () => {
-    g('#selCli span').textContent = st.cliente ? st.cliente.nome : 'Todos os clientes';
-    g('#todos').hidden = !st.cliente;
     m.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b.dataset.p === st.periodo));
     g('#pers').hidden = st.periodo !== 'personalizado';
     if (st.periodo !== 'personalizado' || !st.de || !st.ate) [st.de, st.ate] = periodoDe(st.periodo === 'personalizado' ? 'mes' : st.periodo);
@@ -1743,66 +1739,70 @@ async function telaRelatorios(params) {
   function desenhar() {
     const d = st.dados;
     const um = !!st.cliente;
-    const desp = d.despesas;
-    // no fechamento de um cliente, a lista "A receber" mostra só o que não está no período (o resto já aparece acima)
-    const noPeriodo = new Set(d.grupos.flatMap((gr) => gr.ordens.map((o) => o.id)));
-    const pend = um ? d.pendentes.ordens.filter((o) => !noPeriodo.has(o.id)) : d.pendentes.ordens;
-    const sel = um ? ordensSel() : [];
+    const porData = st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : '';
+    const linkCli = (cid) => `#/relatorios?cliente=${cid}&periodo=${st.periodo}${porData}`;
+    const pendTodas = d.pendente_todas_as_datas;
+
+    if (!um) {
+      // quem deve: soma por cliente das OS finalizadas com saldo (todas as datas)
+      const devedores = new Map();
+      for (const o of d.pendentes.ordens) {
+        const x = devedores.get(o.cliente_id) || { id: o.cliente_id, nome: o.cliente, qtd: 0, total: 0 };
+        x.qtd++; x.total += o.saldo; devedores.set(o.cliente_id, x);
+      }
+      const lista = [...devedores.values()].sort((a, b) => b.total - a.total);
+      g('#res').innerHTML = `
+        <div class="card"><div class="resumo-grade">
+          <div class="verde"><span>Entrou</span><b>${moeda(d.recebimentos.total_recebido)}</b></div>
+          <div class="amarelo"><span>A receber</span><b>${moeda(pendTodas.total)}</b></div>
+        </div>
+        <p class="linha-info">Serviços feitos: <b>${moeda(d.resumo.total)}</b> em ${d.resumo.quantidade} OS</p></div>
+        <div class="card"><h2>Quem deve</h2>
+          ${lista.length ? `<ul class="lista">${lista.map((c) => `<li><a class="linha" href="${linkCli(c.id)}"><div class="p"><b>${esc(c.nome)}</b><span>${c.qtd} OS</span></div>
+            <div class="d">${moeda(c.total)}</div><span class="seta">›</span></a></li>`).join('')}</ul>` : '<div class="vazio">Ninguém deve nada. 👍</div>'}
+        </div>
+        <div class="botoes"><button class="btn" id="selCli">Ver um cliente</button><button class="btn" id="pdf" ${d.grupos.length ? '' : 'disabled'}>${I.pdf} PDF do período</button></div>
+        ${htmlDetalhesRelatorio(d, false)}`;
+      g('#selCli').onclick = async () => { const c = await escolherCliente(); if (c) { st.cliente = c; carregar(); } };
+      g('#pdf')?.addEventListener('click', () => gerarPdfRelatorio(true));
+      return;
+    }
+
+    // um cliente: OS do período para marcar, receber e enviar
+    const ordens = d.grupos.flatMap((gr) => gr.ordens);
+    const sel = ordensSel();
     const rs = resumoDe(sel);
     const selPend = sel.filter((o) => o.saldo > 0);
-    const porData = st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : '';
-
+    const noPeriodo = new Set(ordens.map((o) => o.id));
+    const antigas = d.pendentes.ordens.filter((o) => !noPeriodo.has(o.id));
     const linhaOS = (o) => `<li class="linha-rel">
       <label class="marca"><input type="checkbox" data-sel="${o.id}" ${st.sel.has(o.id) ? 'checked' : ''} aria-label="Incluir OS ${o.numero}"></label>
-      <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${data(o.finalizada_em)}</b><span>${esc(o.modelo)} — ${esc(formatarPlaca(o.placa))}</span></div>
+      <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)}</b><span>${esc(o.modelo)} · ${data(o.finalizada_em)}</span></div>
         <div class="d">${moeda(o.total)}<div>${seloSit(o.situacao)}</div></div></a></li>`;
-
     g('#res').innerHTML = `
-      <div class="card"><h2>${um ? esc(st.cliente.nome) : 'Todos os clientes'} <small class="muted">${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</small></h2>
-        <div class="resumo-grade">
-          <div><span>Serviços feitos</span><b>${moeda(d.resumo.total)}</b><small>${d.resumo.quantidade} OS</small></div>
-          <div class="verde"><span>Recebido</span><b>${moeda(d.recebimentos.total_recebido)}</b></div>
-          <div class="amarelo"><span>A receber</span><b>${moeda(d.pendente_todas_as_datas.total)}</b>${d.pendente_todas_as_datas.quantidade ? `<small>${d.pendente_todas_as_datas.quantidade} OS</small>` : ''}</div>
-          ${desp ? `<div><span>Despesas</span><b>${moeda(desp.total)}</b></div>` : ''}
-        </div>
-        ${desp ? `<div class="totais" style="margin-top:8px"><div class="g"><span>Recebido − despesas</span><span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span></div></div>` : ''}
-        ${d.truncado ? '<div class="aviso amarelo" style="margin:12px 0 0">Muitas OS no período. Diminua o período.</div>' : ''}
-      </div>
-
-      ${um ? (d.grupos.length ? `<div class="card barra-sel">
-        <h2>Fechamento <small class="muted">${sel.length} de ${d.resumo.quantidade}</small></h2>
-        <div class="botoes" style="margin:0 0 4px"><button class="btn peq" id="tudo">Marcar todas</button><button class="btn peq" id="nada">Desmarcar</button></div>
-        <ul class="lista">${d.grupos.flatMap((gr) => gr.ordens).map(linhaOS).join('')}</ul>
-        <div class="totais"><div class="g"><span>Total marcado</span><span>${moeda(rs.total)}</span></div>${rs.pendente ? `<div><span>Falta receber</span><span>${moeda(rs.pendente)}</span></div>` : ''}</div>
-        <div class="botoes" style="margin-top:12px">
-          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Receber ${selPend.length ? moeda(rs.pendente) : ''}</button>
-          <button class="btn" id="pdf" ${sel.length ? '' : 'disabled'}>${I.pdf} Gerar PDF</button>
-          <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>${I.mail} E-mail</button>
-          <a class="btn inteiro" href="#/recebimentos/novo?cliente=${st.cliente.id}&tipo=recebimento&volta=${encodeURIComponent(location.hash.slice(1))}">${I.dinheiro} Receber outro valor</a>
-        </div>
+      <div class="card barra-sel">
+        <h2>${esc(st.cliente.nome)} <button class="btn peq" id="todos">‹ Todos</button></h2>
+        <div class="resumo-grade"><div class="amarelo"><span>Deve</span><b>${moeda(pendTodas.total)}</b></div><div><span>Serviços no período</span><b>${moeda(d.resumo.total)}</b></div></div>
+        ${ordens.length ? `<ul class="lista" style="margin-top:8px">${ordens.map(linhaOS).join('')}</ul>
+          <div class="totais"><div class="g"><span>Marcadas (${sel.length})</span><span>${moeda(rs.total)}</span></div></div>
+          <div class="botoes" style="margin-top:12px">
+            ${selPend.length ? `<button class="btn verde inteiro" id="receber">${I.ok} Receber ${moeda(rs.pendente)}</button>` : ''}
+            <button class="btn" id="pdf" ${sel.length ? '' : 'disabled'}>${I.pdf} PDF</button>
+            <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>${I.mail} E-mail</button>
+          </div>` : '<div class="vazio">Nenhuma OS finalizada neste período.</div>'}
+        <a class="link-sec" href="#/recebimentos/novo?cliente=${st.cliente.id}&tipo=recebimento&volta=${encodeURIComponent(location.hash.slice(1))}">Receber outro valor</a>
         <div id="envios"></div>
-      </div>` : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>')
-      : (d.grupos.length ? `<div class="card"><h2>Por cliente</h2><ul class="lista">${d.grupos.map((gr) => `<li>
-          <a class="linha" href="#/relatorios?cliente=${gr.cliente_id}&periodo=${st.periodo}${porData}"><div class="p"><b>${esc(gr.nome)}</b>
-          <span>${gr.resumo.quantidade} OS${gr.resumo.pendente ? ` · falta ${moeda(gr.resumo.pendente)}` : ''}</span></div>
-          <div class="d">${moeda(gr.resumo.total)}</div><span class="seta">›</span></a></li>`).join('')}</ul></div>`
-        : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>')}
-
-      ${pend.length ? `<div class="card"><h2>${um ? 'Outras OS a receber' : 'A receber'} <small class="muted">todas as datas</small></h2><ul class="lista">${pend.slice(0, 30).map((o) => `<li>
-        <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)}${um ? '' : ' · ' + esc(o.cliente)}</b><span>${esc(o.modelo)} · ${data(o.finalizada_em)}</span></div>
-        <div class="d">${moeda(o.saldo)}<div>${seloSit(o.situacao)}</div></div></a></li>`).join('')}</ul>
-        ${pend.length > 30 ? `<p class="ajuda">E mais ${pend.length - 30} OS.</p>` : ''}</div>` : ''}
-
-      ${htmlDetalhesRelatorio(d, um)}
-      ${!um && d.grupos.length ? `<button class="btn primario bloco" id="pdf">${I.pdf} Gerar PDF do relatório</button>` : ''}`;
+      </div>
+      ${antigas.length ? `<div class="card"><h2>De outros períodos</h2><ul class="lista">${antigas.map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)}</b>
+        <span>${esc(o.modelo)} · ${data(o.finalizada_em)}</span></div><div class="d">${moeda(o.saldo)}</div></a></li>`).join('')}</ul></div>` : ''}
+      ${htmlDetalhesRelatorio(d, true)}`;
+    g('#todos').onclick = () => { st.cliente = null; carregar(); };
 
     m.querySelectorAll('[data-sel]').forEach((cb) => cb.addEventListener('change', () => {
       const idOs = Number(cb.dataset.sel);
       if (cb.checked) st.sel.add(idOs); else st.sel.delete(idOs);
       desenhar();
     }));
-    g('#tudo')?.addEventListener('click', () => { st.sel = new Set(d.grupos.flatMap((gr) => gr.ordens.map((o) => o.id))); desenhar(); });
-    g('#nada')?.addEventListener('click', () => { st.sel = new Set(); desenhar(); });
     g('#receber')?.addEventListener('click', receberSelecionadas);
     g('#pdf')?.addEventListener('click', () => gerarPdfRelatorio(true));
     g('#email')?.addEventListener('click', enviarEmail);
@@ -1892,8 +1892,6 @@ async function telaRelatorios(params) {
     } catch (e) { erroTela(e); carregarEnvios(); }
   }
 
-  g('#selCli').onclick = async () => { const c = await escolherCliente(); if (c) { st.cliente = c; carregar(); } };
-  g('#todos').onclick = () => { st.cliente = null; carregar(); };
   m.querySelectorAll('.chip').forEach((b) => (b.onclick = () => {
     st.periodo = b.dataset.p;
     if (st.periodo === 'personalizado' && (!st.de || !st.ate)) [st.de, st.ate] = periodoDe('mes');
