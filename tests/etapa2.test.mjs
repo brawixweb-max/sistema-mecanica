@@ -227,6 +227,17 @@ await teste('envio do PDF por e-mail pelo backend (sucesso só com aceitação d
   const env = (await mec.get(`/relatorios/envios?cliente_id=${br.id}`)).dados[0];
   assert.equal(env.resultado, 'enviado'); assert.equal(env.destinatario, 'financeiro@brveiculos.com.br');
 });
+await teste('OS por e-mail: só para o e-mail cadastrado, com o PDF anexado', async () => {
+  const corpoOS = { destinatario: 'financeiro@brveiculos.com.br', pdf_base64: pdfFalso, nome_arquivo: 'OS.pdf' };
+  assert.equal((await mec.post(`/os/${os1}/email`, { ...corpoOS, destinatario: 'outro@email.com' })).status, 400, 'destinatário diferente');
+  assert.equal((await mec.post('/orcamentos/999999/email', corpoOS)).status, 404);
+  const r = await mec.post(`/os/${os1}/email`, corpoOS);
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  const u = (await (await fetch(MOCK + '/ultimo')).json()).ultimo;
+  assert.deepEqual(u.to, ['financeiro@brveiculos.com.br']);
+  assert.match(u.subject, /^Ordem de serviço nº \d{4} — MS Mecânica$/);
+  assert.equal(u.anexo_inicio, '%PDF-');
+});
 await teste('falha do provedor: informa erro e registra o resultado', async () => {
   await mec.put(`/clientes/${br.id}`, { nome: br.nome, telefone: br.telefone, email: 'falha@brveiculos.com.br', confirmar: true });
   const r = await envio({ destinatario: 'falha@brveiculos.com.br' });
@@ -237,7 +248,7 @@ await teste('falha do provedor: informa erro e registra o resultado', async () =
 });
 await teste('nenhum PDF guardado no banco (só o registro do envio)', async () => {
   const e = (await adm.get('/admin/estatisticas')).dados;
-  assert.equal(e.envios_email, 2);
+  assert.equal(e.envios_email, 3);
 });
 await teste('tela inicial mostra o total a receber', async () => {
   const i = (await mec.get('/inicio')).dados;

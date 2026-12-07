@@ -40,6 +40,7 @@ const I = {
   pecas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
   zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
   rel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
@@ -655,6 +656,30 @@ async function compartilhar(tipo, doc, soPdf = false) {
     <a class="btn verde" target="_blank" rel="noopener" href="https://wa.me/${tel ? '55' + tel : ''}?text=${encodeURIComponent(msg)}" data-fechar>${I.zap} Abrir WhatsApp</a></div>`);
 }
 
+/** Envia o orçamento ou a OS em PDF para o e-mail cadastrado do cliente (pelo servidor, via Resend). */
+async function enviarPorEmail(tipo, doc) {
+  let cli;
+  try { cli = await api(`/clientes/${doc.cliente_id}`); } catch (e) { return erroTela(e); }
+  if (!cli.email) {
+    if (await confirmar('Cliente sem e-mail', `${esc(cli.nome)} não tem e-mail cadastrado.`, 'Cadastrar e-mail')) {
+      if (await modalCliente(cli)) toast('Cliente salvo. Toque em "Enviar por e-mail" de novo.', 'ok');
+    }
+    return;
+  }
+  const nomeDoc = tipo === 'os' ? `OS #${num4(doc.numero)}` : `Orçamento #${num4(doc.numero)}`;
+  if (!(await confirmar('Enviar por e-mail?', `<dl class="dados"><dt>Para</dt><dd>${esc(cli.email)}</dd><dt>Documento</dt><dd>${nomeDoc} · ${moeda(doc.total)}</dd></dl>`, 'Enviar', 'azul'))) return;
+  try {
+    toast('Gerando PDF…');
+    const { gerarPDF } = await import('./pdf.js');
+    const r = await gerarPDF(tipo, doc);
+    const b64 = await new Promise((ok, falha) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = falha; fr.readAsDataURL(r.blob); });
+    estado('Enviando…');
+    const resp = await api(`/${tipo === 'os' ? 'os' : 'orcamentos'}/${doc.id}/email`, { method: 'POST', body: { destinatario: cli.email, pdf_base64: b64, nome_arquivo: r.nome } });
+    estado('Enviado ✓', 'ok');
+    toast(`E-mail enviado para ${resp.destinatario}`, 'ok');
+  } catch (e) { erroTela(e); }
+}
+
 // pré-carrega o gerador de PDF ao abrir um documento (rápido no toque de compartilhar)
 const preCarregarPDF = () => setTimeout(() => import('./pdf.js').then((m) => m.preCarregar?.()).catch(() => {}), 600);
 
@@ -735,12 +760,11 @@ async function telaOrcamento(id) {
       <dt>Telefone</dt><dd>${esc(formatarTelefone(o.dados.cliente.telefone))}</dd>
       <dt>Data</dt><dd>${data(o.emitido_em || o.criado_em)}</dd>
       ${o.os ? `<dt>OS</dt><dd><a href="#/os/${o.os.id}">OS #${num4(o.os.numero)}</a></dd>` : ''}</dl></div>
-    ${ras ? '<div class="aviso amarelo">Rascunho: ainda pode ser editado. Ao emitir, os dados ficam preservados.</div>' : ''}
     <div class="card"><h2>Itens</h2>${htmlItens(o.itens, false)}${htmlTotais(o)}
       ${o.observacoes ? `<p style="white-space:pre-wrap;margin:12px 0 0"><b>Observações:</b> ${esc(o.observacoes)}</p>` : ''}</div>
     <div class="botoes">
       ${ras ? `<a class="btn primario inteiro" href="#/orcamentos/${id}/editar">${I.edit} Continuar editando</a>` : ''}
-      ${o.status !== 'cancelado' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>` : ''}
+      ${o.status !== 'cancelado' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button><button class="btn inteiro" id="mail">${I.mail} Enviar por e-mail</button>` : ''}
       ${o.status !== 'cancelado' && !o.os ? `<button class="btn azul inteiro" id="conv">${I.os} Converter em ordem de serviço</button>` : ''}
       <button class="btn" id="dup">Duplicar</button>
       ${o.status !== 'cancelado' && !o.os ? '<button class="btn perigo" id="canc">Cancelar orçamento</button>' : ''}
@@ -761,6 +785,7 @@ async function telaOrcamento(id) {
     } catch (e) { erroTela(e); return false; }
   };
   m.querySelector('#zap')?.addEventListener('click', async () => { if (await garantirEmitido()) { await compartilhar('orcamento', o); telaOrcamento(id); } });
+  m.querySelector('#mail')?.addEventListener('click', async () => { if (await garantirEmitido()) { await enviarPorEmail('orcamento', o); if (ras) telaOrcamento(id); } });
   m.querySelector('#pdf')?.addEventListener('click', async () => { if (await garantirEmitido()) { await compartilhar('orcamento', o, true); if (ras) telaOrcamento(id); } });
   m.querySelector('#conv')?.addEventListener('click', async () => {
     if (!(await confirmar('Converter em ordem de serviço?', 'Será criada uma nova OS com o mesmo cliente, veículo e itens. O orçamento continua disponível.', 'Criar OS'))) return;
@@ -878,7 +903,6 @@ function pedirDataRecebimento(descricao, total) {
     modal(`<h3>Registrar recebimento</h3><div class="resumo" style="margin-bottom:12px">${descricao}<br>Valor: <b>${moeda(total)}</b></div>
       <form id="fm"><div class="grade2"><div class="campo"><label>Data do recebimento</label><input type="date" name="data" required max="${hojeBR()}" value="${hojeBR()}"></div>
       <div class="campo"><label>Forma de pagamento</label><select name="forma" required><option value="">Selecione…</option>${Object.entries(FORMAS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></div></div>
-      <p class="ajuda" style="margin-top:-6px">Confirme somente depois de conferir o pagamento.</p>
       <div class="botoes"><button type="button" class="btn" data-fechar>Voltar</button><button class="btn verde">Confirmar recebimento</button></div></form>`,
     (m, fechar, fundo) => {
       fundo.addEventListener('fechado', () => resolve(res));
@@ -901,7 +925,6 @@ async function telaOS(id) {
         ${o.cancelada_em ? `<dt>Cancelamento</dt><dd>${dataHora(o.cancelada_em)}</dd>` : ''}
         ${o.orcamento ? `<dt>Origem</dt><dd><a href="#/orcamentos/${o.orcamento.id}">Orçamento #${num4(o.orcamento.numero)}</a></dd>` : ''}
       </dl></div>
-    ${aberta ? '<div class="aviso">Cada lançamento é salvo na hora. Pode sair desta tela: a OS continua aberta.</div>' : ''}
     <div class="card"><h2>Lançamentos</h2>
       ${htmlItens(o.itens, aberta)}
       ${aberta ? `<div class="botoes" style="margin-top:6px"><button class="btn azul" id="addP">${I.mais} Adicionar peça</button><button class="btn azul" id="addM">${I.mais} Adicionar mão de obra</button></div>` : ''}
@@ -913,7 +936,7 @@ async function telaOS(id) {
     <div id="pixBox"></div>
     <div class="botoes">
       ${aberta ? `<button class="btn verde inteiro" id="fin">${I.ok} Finalizar ordem de serviço</button>` : ''}
-      ${o.status !== 'cancelada' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button>` : ''}
+      ${o.status !== 'cancelada' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button><button class="btn inteiro" id="mail">${I.mail} Enviar por e-mail</button>` : ''}
       ${aberta && !o.itens.length ? '<button class="btn perigo inteiro" id="exc">Excluir OS vazia</button>' : ''}
       ${aberta && o.itens.length ? '<button class="btn perigo inteiro" id="canc">Cancelar OS</button>' : ''}
       ${o.status === 'finalizada' && !o.pago_centavos && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
@@ -974,6 +997,7 @@ async function telaOS(id) {
     });
   }
   m.querySelector('#zap')?.addEventListener('click', () => compartilhar('os', o));
+  m.querySelector('#mail')?.addEventListener('click', () => enviarPorEmail('os', o));
   m.querySelector('#pdf')?.addEventListener('click', () => compartilhar('os', o, true));
   ligarEstornos(m, recarregar);
   m.querySelector('#canc')?.addEventListener('click', () => modal(`<h3>Cancelar esta OS?</h3>
@@ -1005,8 +1029,7 @@ async function telaOS(id) {
       m.querySelector('#pixBox').innerHTML = `<div class="card pix"><h2>Pagamento via Pix</h2>${await svgQR(codigo)}
         <p style="margin:0 0 8px"><b>${moeda(o.total)}</b> · ${esc(o.dados.pix.nome)}</p>
         <textarea readonly id="cc">${esc(codigo)}</textarea>
-        <button class="btn bloco" id="copiar" style="margin-top:8px">Copiar código Pix</button>
-        <p class="ajuda">O sistema não confirma pagamentos. Confira o recebimento no seu banco.</p></div>`;
+        <button class="btn bloco" id="copiar" style="margin-top:8px">Copiar código Pix</button></div>`;
       m.querySelector('#copiar').onclick = async () => {
         try { await navigator.clipboard.writeText(codigo); toast('Código copiado', 'ok'); }
         catch { const t = m.querySelector('#cc'); t.select(); document.execCommand('copy'); toast('Código copiado', 'ok'); }
@@ -1024,7 +1047,7 @@ async function telaCatalogo(params) {
     <button class="btn primario bloco" id="novo" style="margin-bottom:14px">${I.mais} Cadastrar ${tipo === 'peca' ? 'peça' : 'serviço'}</button>
     <div class="campo"><input id="q" type="search" placeholder="Pesquisar" autocomplete="off"></div>
     <div class="card"><ul class="lista" id="res"></ul></div>
-    <p class="ajuda">Estes itens servem para agilizar os lançamentos. Alterar um preço aqui não muda orçamentos e OS já feitos.</p>`);
+`);
   const desenhar = () => {
     const q = m.querySelector('#q').value.trim().toLowerCase();
     const f = lista.filter((c) => !q || c.descricao.toLowerCase().includes(q));
@@ -1074,13 +1097,11 @@ async function telaConfig() {
         <div class="campo"><label>Valor padrão da hora (R$) *</label><input name="valor_hora" inputmode="decimal" required value="${centavosParaTexto(c.valor_hora_centavos ?? 0)}"></div>
       </div>
       <div class="card"><h2>Pix</h2>
-        <p class="ajuda" style="margin-top:0">Usado no QR Code das OS finalizadas. Deixe a chave em branco para não mostrar Pix.</p>
         <div class="campo"><label>Tipo de chave</label><select name="pix_tipo">${Object.entries(PIX_TIPOS).map(([k, v]) => `<option value="${k}" ${c.pix_tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div class="campo"><label>Chave Pix</label><input name="pix_chave" maxlength="100" autocapitalize="none" value="${esc(c.pix_chave)}"></div>
         <div class="campo"><label>Nome do titular</label><input name="pix_nome" maxlength="60" value="${esc(c.pix_nome)}"><div class="ajuda">Até 25 letras, sem acentos (ajustado automaticamente).</div></div>
         <div class="campo"><label>Cidade do titular</label><input name="pix_cidade" maxlength="40" value="${esc(c.pix_cidade)}"><div class="ajuda">Até 15 letras.</div></div>
       </div>
-      <p class="ajuda">As alterações valem para novos documentos. Documentos já emitidos não mudam.</p>
       <button class="btn primario bloco">Salvar configurações</button>
     </form>
     <form id="fs" class="card" style="margin-top:14px"><h2>Segurança</h2>
@@ -1234,7 +1255,7 @@ async function telaNovoMovimento(params) {
             <button type="button" data-t="recebimento">Pagamento de OS</button>
             <button type="button" data-t="adiantamento">Adiantamento</button>
             <button type="button" data-t="uso_credito">Usar crédito</button>
-          </div><p class="ajuda" id="ajudaTipo"></p></div>
+          </div><p class="ajuda" id="ajudaTipo" hidden></p></div>
         <div class="grade2">
           <div class="campo"><label for="valor" id="lValor">Valor recebido (R$) *</label><input id="valor" inputmode="decimal" placeholder="0,00" required></div>
           <div class="campo"><label for="data">Data</label><input id="data" type="date" max="${hojeBR()}" value="${hojeBR()}" required></div>
@@ -1422,7 +1443,6 @@ async function telaRecebimentos() {
       <a class="btn verde" href="#/recebimentos/novo?tipo=recebimento">${I.dinheiro} Pagamento de OS</a>
       <a class="btn" href="#/recebimentos/novo?tipo=adiantamento">Adiantamento</a>
     </div>
-    <p class="ajuda">Para usar o crédito de um cliente, abra o cliente ou a OS.</p>
     <div class="card"><h2>Últimos lançamentos</h2><div id="res"></div></div>`);
   const carregar = listaPaginada(m.querySelector('#res'), (p) => `/movimentos?pagina=${p}`,
     (mv) => `<li class="${mv.estornado ? 'estornado' : ''}"><a class="linha" href="#/clientes/${mv.cliente_id}"><div class="p">
@@ -1464,7 +1484,6 @@ async function gerenciarCategorias(aoMudar) {
   modal(`<h3>Categorias de despesa</h3>
     <ul class="lista">${lista.map((c) => `<li><div class="linha" style="cursor:default"><div class="p"><b>${esc(c.nome)}</b></div>
       <div class="botoes" style="margin:0;flex-wrap:nowrap"><button class="btn peq" data-ren="${c.id}">Renomear</button><button class="btn peq perigo" data-rem="${c.id}">Remover</button></div></div></li>`).join('')}</ul>
-    <p class="muted" style="font-size:.85rem;margin:12px 0 0">Ao remover, a categoria some da lista, mas as despesas já lançadas nela continuam com o nome dela nos totais e relatórios.</p>
     <div class="botoes"><button class="btn inteiro" data-fechar>Fechar</button></div>`,
   (mm, fechar, fundo) => {
     fundo.addEventListener('fechado', () => { if (mudou) aoMudar(); });
@@ -1669,7 +1688,6 @@ function htmlFinanceiroRelatorio(d, um) {
         <div><span>Adiantamentos recebidos</span><span>${moeda(rc.adiantamentos)}</span></div>
         <div class="muted"><span>Créditos utilizados em OS <small>(já recebidos antes)</small></span><span>${moeda(rc.creditos_utilizados)}</span></div>
       </div>
-      <p class="ajuda">Adiantamento é dinheiro recebido antes do serviço: não é faturamento de serviços executados.</p>
     </div>
     <div class="card"><h2>Valores pendentes <small class="muted">todas as datas</small></h2>
       <div class="resumo-grade">
@@ -1690,7 +1708,7 @@ function htmlFinanceiroRelatorio(d, um) {
       <div class="totais"><div><span>Entradas de dinheiro (recebimentos + adiantamentos)</span><span>${moeda(rc.total_recebido)}</span></div>
         <div><span>Despesas</span><span>− ${moeda(desp.total)}</span></div>
         <div class="g"><span>Entradas − despesas</span><span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span></div></div>
-      <p class="ajuda">Resultado simplificado das movimentações do período. <b>Não é lucro contábil</b>: não considera impostos, custo de peças em estoque, valores a receber nem adiantamentos ainda não usados.</p>
+
     </div>` : ''}`;
 }
 

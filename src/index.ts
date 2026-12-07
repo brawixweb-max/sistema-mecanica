@@ -48,6 +48,7 @@ r('POST', '/api/orcamentos/:id/emitir', doc.emitirOrcamento);
 r('POST', '/api/orcamentos/:id/cancelar', doc.cancelarOrcamento);
 r('POST', '/api/orcamentos/:id/duplicar', doc.duplicarOrcamento);
 r('POST', '/api/orcamentos/:id/converter', doc.converterOrcamento);
+r('POST', '/api/orcamentos/:id/email', rel.enviarOrcamento);
 
 r('GET', '/api/os', doc.listarOS);
 r('POST', '/api/os', doc.criarOS);
@@ -61,6 +62,7 @@ r('POST', '/api/os/:id/finalizar', doc.finalizarOS);
 r('POST', '/api/os/:id/cancelar', doc.cancelarOS);
 r('POST', '/api/os/:id/recebimento', doc.registrarRecebimento);
 r('POST', '/api/os/:id/desfazer-recebimento', doc.desfazerRecebimento);
+r('POST', '/api/os/:id/email', rel.enviarOS);
 r('POST', '/api/recebimentos', doc.recebimentoConjunto);
 
 r('GET', '/api/clientes/:id/financeiro', fin.financeiroCliente);

@@ -148,19 +148,9 @@ export async function enviarRelatorio(c: Ctx) {
   const validas = await buscarFinalizadas(c.env, clienteId, de, ate, ids);
   if (validas.length !== ids.length) throw new HttpError(400, 'Alguma OS selecionada não pertence a este cliente ou ao período');
 
-  // PDF gerado no navegador: validado e repassado ao provedor, nunca armazenado
-  const pdfB64 = String(b.pdf_base64 ?? '');
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(pdfB64)) throw new HttpError(400, 'PDF inválido');
-  const tamanho = Math.floor((pdfB64.length * 3) / 4);
-  if (tamanho > MAX_PDF) throw new HttpError(413, 'PDF muito grande para envio');
-  if (!atob(pdfB64.slice(0, 12)).startsWith('%PDF-')) throw new HttpError(400, 'O anexo não é um PDF');
-  const nomeArquivo = (texto(b.nome_arquivo, 100) || 'relatorio.pdf').replace(/[^A-Za-z0-9._-]/g, '-');
-
-  if (!c.env.RESEND_API_KEY || !c.env.EMAIL_REMETENTE) {
-    throw new HttpError(503, 'O envio de e-mail ainda não foi configurado pela BRAWIX (chave do provedor e remetente).', { codigo: 'email_nao_configurado' });
-  }
-  const hoje = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM envios_email WHERE criado_em >= datetime('now', '-1 day')`).first<{ n: number }>();
-  if ((hoje?.n ?? 0) >= LIMITE_DIARIO) throw new HttpError(429, 'Limite diário de envios de e-mail atingido. Tente amanhã.');
+  const pdf = lerPdf(b, 'relatorio.pdf');
+  exigirConfiguracao(c.env);
+  await checarLimite(c.env);
 
   const oficina = oficinaDe(await lerConfig(c.env));
   const assunto = `Relatório de serviços executados — ${cli.nome}`;
@@ -171,36 +161,115 @@ export async function enviarRelatorio(c: Ctx) {
     'Agradecemos pela preferência!', '',
     oficina.nome,
   ].join('\n');
-  const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
-  const corpoHtml = corpoTexto.split('\n\n').map((par) => `<p>${esc(par).replace(/\n/g, '<br>')}</p>`).join('');
+  const { resultado, provedorId, erro } = await enviarPeloProvedor(c.env, dest, assunto, corpoTexto, pdf);
+  await c.env.DB.prepare(
+    `INSERT INTO envios_email (cliente_id, destinatario, assunto, periodo_de, periodo_ate, os_ids, tamanho_pdf, resultado, provedor_id, erro, usuario_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(clienteId, dest, assunto, de, ate, JSON.stringify(ids), pdf.tamanho, resultado, provedorId, erro, c.user.id).run();
 
+  if (resultado !== 'enviado') throw new HttpError(502, 'O e-mail NÃO foi enviado. ' + (erro || ''), { codigo: 'falha_envio' });
+  return json({ ok: true, id: provedorId, destinatario: dest });
+}
+
+type Pdf = { base64: string; tamanho: number; nome: string };
+
+/** PDF gerado no navegador: validado e repassado ao provedor, nunca armazenado. */
+function lerPdf(b: Record<string, unknown>, padrao: string): Pdf {
+  const base64 = String(b.pdf_base64 ?? '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw new HttpError(400, 'PDF inválido');
+  const tamanho = Math.floor((base64.length * 3) / 4);
+  if (tamanho > MAX_PDF) throw new HttpError(413, 'PDF muito grande para envio');
+  if (!atob(base64.slice(0, 12)).startsWith('%PDF-')) throw new HttpError(400, 'O anexo não é um PDF');
+  const nome = (texto(b.nome_arquivo, 100) || padrao).replace(/[^A-Za-z0-9._-]/g, '-');
+  return { base64, tamanho, nome };
+}
+
+function exigirConfiguracao(env: Env) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_REMETENTE) {
+    throw new HttpError(503, 'O envio de e-mail ainda não foi configurado pela BRAWIX (chave do provedor e remetente).', { codigo: 'email_nao_configurado' });
+  }
+}
+
+async function checarLimite(env: Env) {
+  const hoje = await env.DB.prepare(`SELECT COUNT(*) AS n FROM envios_email WHERE criado_em >= datetime('now', '-1 day')`).first<{ n: number }>();
+  if ((hoje?.n ?? 0) >= LIMITE_DIARIO) throw new HttpError(429, 'Limite diário de envios de e-mail atingido. Tente amanhã.');
+}
+
+/** Envia pelo Resend (ou API compatível). Sucesso SOMENTE com aceitação do provedor (HTTP 2xx + id). */
+async function enviarPeloProvedor(env: Env, dest: string, assunto: string, corpoTexto: string, pdf: Pdf) {
+  const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
+  const corpoHtml = corpoTexto.split('\n\n').map((par) => `<p>${esc(par).replace(/\n/g, '<br>')}</p>`).join('');
   let resultado: 'enviado' | 'falha' = 'falha';
   let provedorId: string | null = null;
   let erro: string | null = null;
   try {
-    const r = await fetch(c.env.EMAIL_API_URL || 'https://api.resend.com/emails', {
+    const r = await fetch(env.EMAIL_API_URL || 'https://api.resend.com/emails', {
       method: 'POST',
-      headers: { authorization: `Bearer ${c.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        from: c.env.EMAIL_REMETENTE, to: [dest], subject: assunto, text: corpoTexto, html: corpoHtml,
-        attachments: [{ filename: nomeArquivo, content: pdfB64 }],
+        from: env.EMAIL_REMETENTE, to: [dest], subject: assunto, text: corpoTexto, html: corpoHtml,
+        attachments: [{ filename: pdf.nome, content: pdf.base64 }],
       }),
     });
     const resp = (await r.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
-    // sucesso SOMENTE com aceitação do provedor (HTTP 2xx + id da mensagem)
     if (r.ok && resp.id) { resultado = 'enviado'; provedorId = String(resp.id).slice(0, 100); }
     else erro = `HTTP ${r.status}: ${String(resp.message || resp.name || 'sem detalhes').slice(0, 300)}`;
   } catch (e) {
     erro = 'Falha de conexão com o provedor: ' + String((e as Error).message || e).slice(0, 200);
   }
-  await c.env.DB.prepare(
-    `INSERT INTO envios_email (cliente_id, destinatario, assunto, periodo_de, periodo_ate, os_ids, tamanho_pdf, resultado, provedor_id, erro, usuario_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(clienteId, dest, assunto, de, ate, JSON.stringify(ids), tamanho, resultado, provedorId, erro, c.user.id).run();
+  return { resultado, provedorId, erro };
+}
 
+/**
+ * Orçamento ou OS por e-mail, para o e-mail cadastrado do cliente, com o PDF anexado.
+ * Orçamento: só emitido. OS: em andamento ou finalizada (cancelada não).
+ */
+async function enviarDocumento(c: Ctx, tipo: 'orcamento' | 'os') {
+  const did = id(c.params.id);
+  const b = await corpo<Record<string, unknown>>(c.req, 6_000_000);
+  const tabela = tipo === 'os' ? 'ordens_servico' : 'orcamentos';
+  const doc = await c.env.DB.prepare(`SELECT id, numero, status, cliente_id, veiculo_id, total FROM ${tabela} WHERE id = ?`).bind(did)
+    .first<{ id: number; numero: number; status: string; cliente_id: number; veiculo_id: number; total: number }>();
+  if (!doc) throw new HttpError(404, tipo === 'os' ? 'OS não encontrada' : 'Orçamento não encontrado');
+  if (tipo === 'orcamento' && doc.status !== 'emitido') throw new HttpError(400, 'Só orçamento emitido pode ser enviado');
+  if (tipo === 'os' && doc.status === 'cancelada') throw new HttpError(400, 'OS cancelada não pode ser enviada');
+
+  const [cli, vei] = await Promise.all([
+    c.env.DB.prepare(`SELECT id, nome, email FROM clientes WHERE id = ?`).bind(doc.cliente_id).first<{ id: number; nome: string; email: string | null }>(),
+    c.env.DB.prepare(`SELECT modelo, placa FROM veiculos WHERE id = ?`).bind(doc.veiculo_id).first<{ modelo: string; placa: string }>(),
+  ]);
+  if (!cli) throw new HttpError(404, 'Cliente não encontrado');
+  if (!cli.email) throw new HttpError(400, 'Este cliente não tem e-mail cadastrado. Cadastre um endereço antes do envio.', { codigo: 'sem_email' });
+  const dest = String(b.destinatario ?? '').trim().toLowerCase();
+  if (!EMAIL_RE.test(dest)) throw new HttpError(400, 'Endereço de e-mail do destinatário inválido');
+  if (dest !== cli.email.toLowerCase()) throw new HttpError(400, 'O destinatário deve ser o e-mail cadastrado do cliente. Atualize o cadastro se ele mudou.');
+
+  const pdf = lerPdf(b, tipo === 'os' ? 'OS.pdf' : 'Orcamento.pdf');
+  exigirConfiguracao(c.env);
+  await checarLimite(c.env);
+
+  const oficina = oficinaDe(await lerConfig(c.env));
+  const numero = String(doc.numero).padStart(4, '0');
+  const nomeDoc = tipo === 'os' ? `ordem de serviço nº ${numero}` : `orçamento nº ${numero}`;
+  const assunto = `${tipo === 'os' ? 'Ordem de serviço' : 'Orçamento'} nº ${numero} — ${oficina.nome}`;
+  const veiculo = vei ? ` (${vei.modelo})` : '';
+  const valor = (doc.total / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const linhas = ['Olá!', '', `Segue em anexo o ${nomeDoc} referente ao seu veículo${veiculo}.`];
+  if (tipo === 'os' && doc.status === 'finalizada') linhas.push('', `Valor total: ${valor}.`);
+  if (tipo === 'orcamento') linhas.push('', `Valor total: ${valor}.`);
+  linhas.push('', 'Qualquer dúvida, estamos à disposição.', '', oficina.nome);
+  const corpoTexto = linhas.join('\n');
+
+  const { resultado, provedorId, erro } = await enviarPeloProvedor(c.env, dest, assunto, corpoTexto, pdf);
+  await c.env.DB.prepare(
+    `INSERT INTO envios_email (cliente_id, destinatario, assunto, os_ids, tamanho_pdf, resultado, provedor_id, erro, usuario_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(cli.id, dest, assunto, tipo === 'os' ? JSON.stringify([doc.id]) : null, pdf.tamanho, resultado, provedorId, erro, c.user.id).run();
   if (resultado !== 'enviado') throw new HttpError(502, 'O e-mail NÃO foi enviado. ' + (erro || ''), { codigo: 'falha_envio' });
   return json({ ok: true, id: provedorId, destinatario: dest });
 }
+export const enviarOrcamento = (c: Ctx) => enviarDocumento(c, 'orcamento');
+export const enviarOS = (c: Ctx) => enviarDocumento(c, 'os');
 
 export async function listarEnvios(c: Ctx) {
   const cid = c.url.searchParams.get('cliente_id');
