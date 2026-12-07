@@ -211,7 +211,7 @@ async def main():
         resultado['pdf_despesas_kb'] = round(await baixar_pdf(pg, '#pdf', 'despesas.pdf') / 1024, 1)
         await pg.click('[data-d]'); await pg.wait_for_selector('.modal #exc'); await shot(pg, 'f13-editar-despesa'); await pg.click('.modal-fundo', position={'x': 5, 'y': 5})
         # relatórios ampliados
-        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('text=Resultado operacional simplificado')
+        await ir(pg, '/relatorios?periodo=30d'); await pg.wait_for_selector('text=Recebido − despesas')
         await shot(pg, 'f14-relatorio-geral', True)
         resultado['pdf_relatorio_geral_etapa3_kb'] = round(await baixar_pdf(pg, '#pdf', 'relatorio-geral-etapa3.pdf') / 1024, 1)
 

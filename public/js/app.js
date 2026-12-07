@@ -1655,7 +1655,7 @@ function periodoDe(chave) {
   if (chave === 'mes') return [h.slice(0, 8) + '01', h];
   return null;
 }
-const PERIODOS = [['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['semana', 'Esta semana'], ['mes', 'Este mês'], ['personalizado', 'Personalizado']];
+const PERIODOS = [['hoje', 'Hoje'], ['semana', 'Semana'], ['mes', 'Mês'], ['7d', '7 dias'], ['30d', '30 dias'], ['personalizado', 'Datas']];
 
 function resumoDe(ordens) {
   const r = { quantidade: 0, total_pecas: 0, total_mao_obra: 0, total: 0, recebido: 0, pendente: 0 };
@@ -1666,50 +1666,22 @@ function resumoDe(ordens) {
   }
   return r;
 }
-function htmlResumo(r) {
-  return `<div class="resumo-grade">
-    <div><span>Ordens finalizadas</span><b>${r.quantidade}</b></div>
-    <div><span>Total executado</span><b>${moeda(r.total)}</b></div>
-    <div class="verde"><span>Já pago destas OS</span><b>${moeda(r.recebido)}</b></div>
-    <div class="amarelo"><span>Pendente destas OS</span><b>${moeda(r.pendente)}</b></div>
-  </div>
-  <div class="totais" style="margin-top:8px"><div><span>Total das peças</span><span>${moeda(r.total_pecas)}</span></div>
-  <div><span>Total da mão de obra</span><span>${moeda(r.total_mao_obra)}</span></div></div>`;
-}
-
-/** Recebimentos, pendências, créditos e despesas — separados dos serviços executados. */
-function htmlFinanceiroRelatorio(d, um) {
-  const rc = d.recebimentos, desp = d.despesas;
-  const pend = d.pendentes.ordens;
-  return `<div class="card"><h2>Recebimentos no período <small class="muted">pela data do pagamento</small></h2>
-      <div class="totais">
-        <div class="g"><span>Total efetivamente recebido</span><span>${moeda(rc.total_recebido)}</span></div>
-        <div><span>Recebimentos vinculados a OS</span><span>${moeda(rc.recebimentos_os)}</span></div>
-        <div><span>Adiantamentos recebidos</span><span>${moeda(rc.adiantamentos)}</span></div>
-        <div class="muted"><span>Créditos utilizados em OS <small>(já recebidos antes)</small></span><span>${moeda(rc.creditos_utilizados)}</span></div>
-      </div>
-    </div>
-    <div class="card"><h2>Valores pendentes <small class="muted">todas as datas</small></h2>
-      <div class="resumo-grade">
-        <div class="amarelo"><span>Total ainda devido</span><b>${moeda(d.pendente_todas_as_datas.total)}</b></div>
-        <div class="verde"><span>Créditos disponíveis${um ? '' : ' (clientes)'}</span><b>${moeda(d.creditos.total)}</b></div>
-      </div>
-      ${pend.length ? `<div class="grupo" style="margin-top:12px">OS com pagamento pendente ou parcial</div><ul class="lista">${pend.slice(0, 30).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p">
-        <b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b><span>${um ? '' : esc(o.cliente) + ' · '}finalizada ${data(o.finalizada_em)}${o.pago_centavos ? ' · pago ' + moeda(o.pago_centavos) : ''}</span></div>
-        <div class="d"><span class="muted" style="font-size:.78rem;font-weight:500">saldo</span><br>${moeda(o.saldo)}<div>${seloSit(o.situacao)}</div></div></a></li>`).join('')}</ul>
-        ${pend.length > 30 ? `<p class="ajuda">Mais ${pend.length - 30} OS pendentes.</p>` : ''}` : ''}
-      ${!um && d.creditos.clientes.length ? `<div class="grupo" style="margin-top:12px">Clientes com crédito</div><div class="totais">${d.creditos.clientes.map((c) => `<div><span><a href="#/clientes/${c.cliente_id}">${esc(c.nome)}</a></span><span>${moeda(c.credito)}</span></div>`).join('')}</div>` : ''}
-    </div>
-    ${desp ? `<div class="card"><h2>Despesas no período <a class="btn peq" href="#/despesas?periodo=personalizado&de=${d.periodo.de}&ate=${d.periodo.ate}">Ver ›</a></h2>
-      <div class="totais"><div class="g"><span>Total de despesas</span><span>${moeda(desp.total)}</span></div>
-      ${desp.por_categoria.map((c) => `<div><span>${esc(c.categoria)}</span><span>${moeda(c.total)}</span></div>`).join('')}</div>
-    </div>
-    <div class="card"><h2>Resultado operacional simplificado</h2>
-      <div class="totais"><div><span>Entradas de dinheiro (recebimentos + adiantamentos)</span><span>${moeda(rc.total_recebido)}</span></div>
-        <div><span>Despesas</span><span>− ${moeda(desp.total)}</span></div>
-        <div class="g"><span>Entradas − despesas</span><span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span></div></div>
-
-    </div>` : ''}`;
+/** Detalhes que ficam recolhidos em "Mais detalhes" (recebimentos, créditos, despesas, em andamento). */
+function htmlDetalhesRelatorio(d, um) {
+  const rc = d.recebimentos, desp = d.despesas, linha = (t, v, cls = '') => `<div class="${cls}"><span>${t}</span><span>${v}</span></div>`;
+  return `<details class="card detalhes"><summary>Mais detalhes</summary>
+    <div class="grupo">Serviços do período</div>
+    <div class="totais">${linha('Peças', moeda(d.resumo.total_pecas))}${linha('Mão de obra', moeda(d.resumo.total_mao_obra))}</div>
+    <div class="grupo">Recebido no período</div>
+    <div class="totais">${linha('Pagamentos de OS', moeda(rc.recebimentos_os))}${linha('Adiantamentos', moeda(rc.adiantamentos))}${rc.creditos_utilizados ? linha('Crédito usado em OS', moeda(rc.creditos_utilizados), 'muted') : ''}</div>
+    ${d.creditos.total ? `<div class="grupo">Crédito de clientes</div><div class="totais">${um ? linha('Disponível', moeda(d.creditos.total))
+      : d.creditos.clientes.map((c) => linha(`<a href="#/clientes/${c.cliente_id}">${esc(c.nome)}</a>`, moeda(c.credito))).join('')}</div>` : ''}
+    ${desp && desp.por_categoria.length ? `<div class="grupo">Despesas <a href="#/despesas?periodo=personalizado&de=${d.periodo.de}&ate=${d.periodo.ate}" style="font-weight:600">ver ›</a></div>
+      <div class="totais">${desp.por_categoria.map((c) => linha(esc(c.categoria), moeda(c.total))).join('')}</div>` : ''}
+    ${d.em_andamento.quantidade ? `<div class="grupo">Em andamento (não entram nos totais)</div>
+      <ul class="lista">${d.em_andamento.ordens.slice(0, 20).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${esc(o.modelo)}</b>
+        <span>${um ? '' : esc(o.cliente) + ' · '}aberta em ${data(o.criado_em)}</span></div><div class="d">${moeda(o.total)}</div></a></li>`).join('')}</ul>` : ''}
+  </details>`;
 }
 
 async function telaRelatorios(params) {
@@ -1734,7 +1706,6 @@ async function telaRelatorios(params) {
         <div class="campo"><label for="de">De</label><input id="de" type="date"></div>
         <div class="campo"><label for="ate">Até</label><input id="ate" type="date"></div>
       </div>
-      <p class="ajuda" id="txtPer" style="margin:2px 0 0"></p>
     </div>
     <div id="res"><div class="carregando">Carregando…</div></div>`);
   const g = (x) => m.querySelector(x);
@@ -1746,7 +1717,6 @@ async function telaRelatorios(params) {
     g('#pers').hidden = st.periodo !== 'personalizado';
     if (st.periodo !== 'personalizado' || !st.de || !st.ate) [st.de, st.ate] = periodoDe(st.periodo === 'personalizado' ? 'mes' : st.periodo);
     g('#de').value = st.de; g('#ate').value = st.ate;
-    g('#txtPer').textContent = `Ordens finalizadas de ${dataLocal(st.de)} a ${dataLocal(st.ate)} (horário de Brasília)`;
   };
   const atualizarUrl = () => {
     const q = new URLSearchParams({ periodo: st.periodo });
@@ -1773,50 +1743,58 @@ async function telaRelatorios(params) {
   function desenhar() {
     const d = st.dados;
     const um = !!st.cliente;
-    const linha = (o) => `<li class="linha-rel">
-      ${um ? `<label class="marca"><input type="checkbox" data-sel="${o.id}" ${st.sel.has(o.id) ? 'checked' : ''} aria-label="Incluir OS ${o.numero}"></label>` : ''}
-      <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${data(o.finalizada_em)}</b>
-        <span>${esc(o.modelo)} — ${esc(formatarPlaca(o.placa))}</span>
-        <span>Peças ${moeda(o.total_pecas)} · Mão de obra ${moeda(o.total_mao_obra)}</span>
-        ${o.situacao === 'parcial' ? `<span>Pago ${moeda(o.pago_centavos)} · <b>saldo ${moeda(o.saldo)}</b></span>` : ''}</div>
-        <div class="d">${moeda(o.total)}<div>${seloSit(o.situacao)}</div></div></a></li>`;
-
-    const grupos = d.grupos.map((gr) => `<div class="card">
-      <h2><span>${esc(gr.nome)}</span>${um ? '' : `<a class="btn peq" href="#/relatorios?cliente=${gr.cliente_id}&periodo=${st.periodo}${st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : ''}">Fechamento ›</a>`}</h2>
-      <ul class="lista">${gr.ordens.map(linha).join('')}</ul>
-      ${um ? '' : `<div class="totais sub"><div><span>${gr.resumo.quantidade} OS · executado</span><b>${moeda(gr.resumo.total)}</b></div>
-        <div><span>Recebido</span><span>${moeda(gr.resumo.recebido)}</span></div><div><span>Pendente</span><span>${moeda(gr.resumo.pendente)}</span></div></div>`}
-    </div>`).join('');
-
+    const desp = d.despesas;
+    // no fechamento de um cliente, a lista "A receber" mostra só o que não está no período (o resto já aparece acima)
+    const noPeriodo = new Set(d.grupos.flatMap((gr) => gr.ordens.map((o) => o.id)));
+    const pend = um ? d.pendentes.ordens.filter((o) => !noPeriodo.has(o.id)) : d.pendentes.ordens;
     const sel = um ? ordensSel() : [];
     const rs = resumoDe(sel);
     const selPend = sel.filter((o) => o.saldo > 0);
+    const porData = st.periodo === 'personalizado' ? `&de=${st.de}&ate=${st.ate}` : '';
+
+    const linhaOS = (o) => `<li class="linha-rel">
+      <label class="marca"><input type="checkbox" data-sel="${o.id}" ${st.sel.has(o.id) ? 'checked' : ''} aria-label="Incluir OS ${o.numero}"></label>
+      <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} · ${data(o.finalizada_em)}</b><span>${esc(o.modelo)} — ${esc(formatarPlaca(o.placa))}</span></div>
+        <div class="d">${moeda(o.total)}<div>${seloSit(o.situacao)}</div></div></a></li>`;
+
     g('#res').innerHTML = `
       <div class="card"><h2>${um ? esc(st.cliente.nome) : 'Todos os clientes'} <small class="muted">${dataLocal(d.periodo.de)} a ${dataLocal(d.periodo.ate)}</small></h2>
-        <div class="grupo" style="margin-top:0">Serviços executados no período</div>
-        ${htmlResumo(d.resumo)}
-        ${d.pendente_todas_as_datas?.quantidade ? `<div class="aviso amarelo" style="margin:12px 0 0">Finalizados e não pagos (todas as datas): <b>${moeda(d.pendente_todas_as_datas.total)}</b> em ${d.pendente_todas_as_datas.quantidade} OS</div>` : ''}
-        ${d.truncado ? '<div class="aviso amarelo" style="margin:12px 0 0">Muitas ordens no período: mostrando as primeiras 1.000. Reduza o período.</div>' : ''}
+        <div class="resumo-grade">
+          <div><span>Serviços feitos</span><b>${moeda(d.resumo.total)}</b><small>${d.resumo.quantidade} OS</small></div>
+          <div class="verde"><span>Recebido</span><b>${moeda(d.recebimentos.total_recebido)}</b></div>
+          <div class="amarelo"><span>A receber</span><b>${moeda(d.pendente_todas_as_datas.total)}</b>${d.pendente_todas_as_datas.quantidade ? `<small>${d.pendente_todas_as_datas.quantidade} OS</small>` : ''}</div>
+          ${desp ? `<div><span>Despesas</span><b>${moeda(desp.total)}</b></div>` : ''}
+        </div>
+        ${desp ? `<div class="totais" style="margin-top:8px"><div class="g"><span>Recebido − despesas</span><span class="${d.resultado_operacional < 0 ? 'valor-negativo' : ''}">${moeda(d.resultado_operacional)}</span></div></div>` : ''}
+        ${d.truncado ? '<div class="aviso amarelo" style="margin:12px 0 0">Muitas OS no período. Diminua o período.</div>' : ''}
       </div>
-      ${htmlFinanceiroRelatorio(d, um)}
-      ${d.grupos.length ? grupos : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>'}
-      ${um && d.grupos.length ? `<div class="card barra-sel">
-        <h2>Fechamento <small class="muted">${sel.length} de ${d.resumo.quantidade} selecionadas</small></h2>
-        <div class="totais"><div><span>Total selecionado</span><b>${moeda(rs.total)}</b></div><div><span>A receber nas selecionadas</span><span>${moeda(rs.pendente)}</span></div></div>
+
+      ${um ? (d.grupos.length ? `<div class="card barra-sel">
+        <h2>Fechamento <small class="muted">${sel.length} de ${d.resumo.quantidade}</small></h2>
+        <div class="botoes" style="margin:0 0 4px"><button class="btn peq" id="tudo">Marcar todas</button><button class="btn peq" id="nada">Desmarcar</button></div>
+        <ul class="lista">${d.grupos.flatMap((gr) => gr.ordens).map(linhaOS).join('')}</ul>
+        <div class="totais"><div class="g"><span>Total marcado</span><span>${moeda(rs.total)}</span></div>${rs.pendente ? `<div><span>Falta receber</span><span>${moeda(rs.pendente)}</span></div>` : ''}</div>
         <div class="botoes" style="margin-top:12px">
-          <button class="btn peq" id="tudo">Selecionar todas</button><button class="btn peq" id="nada">Limpar seleção</button>
-          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Quitar selecionadas (${selPend.length})</button>
-          <a class="btn inteiro" href="#/recebimentos/novo?cliente=${st.cliente.id}&tipo=recebimento&volta=${encodeURIComponent(location.hash.slice(1))}">${I.dinheiro} Recebimento parcial / outro valor</a>
+          <button class="btn verde inteiro" id="receber" ${selPend.length ? '' : 'disabled'}>${I.ok} Receber ${selPend.length ? moeda(rs.pendente) : ''}</button>
           <button class="btn" id="pdf" ${sel.length ? '' : 'disabled'}>${I.pdf} Gerar PDF</button>
-          <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>Enviar por e-mail</button>
+          <button class="btn azul" id="email" ${sel.length ? '' : 'disabled'}>${I.mail} E-mail</button>
+          <a class="btn inteiro" href="#/recebimentos/novo?cliente=${st.cliente.id}&tipo=recebimento&volta=${encodeURIComponent(location.hash.slice(1))}">${I.dinheiro} Receber outro valor</a>
         </div>
         <div id="envios"></div>
-      </div>` : ''}
-      ${d.em_andamento.quantidade ? `<div class="card"><h2>Em andamento <small class="muted">não somadas</small></h2>
-        <p class="muted" style="margin:0 0 6px">${d.em_andamento.quantidade === 1 ? '1 OS ainda aberta' : d.em_andamento.quantidade + ' OS ainda abertas'} · total parcial ${moeda(d.em_andamento.total_parcial)}</p>
-        <ul class="lista">${d.em_andamento.ordens.slice(0, 20).map((o) => `<li><a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)} — ${esc(o.modelo)}</b>
-          <span>${um ? '' : esc(o.cliente) + ' · '}aberta em ${data(o.criado_em)}</span></div><div class="d">${moeda(o.total)}<div><span class="selo aberta">Em andamento</span></div></div></a></li>`).join('')}</ul></div>` : ''}
-      ${!um && d.grupos.length ? `<button class="btn primario bloco" id="pdf">${I.pdf} Gerar PDF do relatório geral</button>` : ''}`;
+      </div>` : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>')
+      : (d.grupos.length ? `<div class="card"><h2>Por cliente</h2><ul class="lista">${d.grupos.map((gr) => `<li>
+          <a class="linha" href="#/relatorios?cliente=${gr.cliente_id}&periodo=${st.periodo}${porData}"><div class="p"><b>${esc(gr.nome)}</b>
+          <span>${gr.resumo.quantidade} OS${gr.resumo.pendente ? ` · falta ${moeda(gr.resumo.pendente)}` : ''}</span></div>
+          <div class="d">${moeda(gr.resumo.total)}</div><span class="seta">›</span></a></li>`).join('')}</ul></div>`
+        : '<div class="card vazio">Nenhuma OS finalizada neste período.</div>')}
+
+      ${pend.length ? `<div class="card"><h2>${um ? 'Outras OS a receber' : 'A receber'} <small class="muted">todas as datas</small></h2><ul class="lista">${pend.slice(0, 30).map((o) => `<li>
+        <a class="linha" href="#/os/${o.id}"><div class="p"><b>OS #${num4(o.numero)}${um ? '' : ' · ' + esc(o.cliente)}</b><span>${esc(o.modelo)} · ${data(o.finalizada_em)}</span></div>
+        <div class="d">${moeda(o.saldo)}<div>${seloSit(o.situacao)}</div></div></a></li>`).join('')}</ul>
+        ${pend.length > 30 ? `<p class="ajuda">E mais ${pend.length - 30} OS.</p>` : ''}</div>` : ''}
+
+      ${htmlDetalhesRelatorio(d, um)}
+      ${!um && d.grupos.length ? `<button class="btn primario bloco" id="pdf">${I.pdf} Gerar PDF do relatório</button>` : ''}`;
 
     m.querySelectorAll('[data-sel]').forEach((cb) => cb.addEventListener('change', () => {
       const idOs = Number(cb.dataset.sel);

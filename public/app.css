@@ -169,6 +169,12 @@ main { max-width: 760px; margin: 0 auto; padding: 16px 16px 40px; }
 .resumo-grade > div { background: #f5f7fa; border-radius: 12px; padding: 12px; }
 .resumo-grade span { display: block; font-size: .82rem; color: var(--cinza); }
 .resumo-grade b { display: block; font-size: 1.15rem; margin-top: 2px; color: var(--marinho); word-break: break-word; }
+.resumo-grade small { display: block; font-size: .78rem; color: var(--cinza); margin-top: 1px; }
+details.detalhes > summary { cursor: pointer; font-weight: 700; color: var(--marinho); list-style: none; display: flex; justify-content: space-between; align-items: center; }
+details.detalhes > summary::-webkit-details-marker { display: none; }
+details.detalhes > summary::after { content: '›'; font-size: 1.3rem; color: var(--cinza-2); transition: transform .15s; }
+details.detalhes[open] > summary::after { transform: rotate(90deg); }
+details.detalhes .grupo:first-of-type { margin-top: 12px; }
 .resumo-grade .verde { background: var(--verde-claro); } .resumo-grade .verde b { color: var(--verde); }
 .resumo-grade .amarelo { background: var(--amarelo-claro); } .resumo-grade .amarelo b { color: var(--amarelo); }
 .linha-rel { display: flex; align-items: center; gap: 4px; }
