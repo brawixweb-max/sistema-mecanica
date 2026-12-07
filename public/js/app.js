@@ -726,7 +726,7 @@ async function telaOrcamento(id) {
       ${o.status !== 'cancelado' && !o.os ? `<button class="btn azul inteiro" id="conv">${I.os} Converter em ordem de serviço</button>` : ''}
       <button class="btn" id="dup">Duplicar</button>
       ${o.status !== 'cancelado' && !o.os ? '<button class="btn perigo" id="canc">Cancelar orçamento</button>' : ''}
-      ${ras ? '<button class="btn perigo inteiro" id="exc">Excluir rascunho</button>' : ''}
+      ${!o.os ? `<button class="btn perigo inteiro" id="exc">${ras ? 'Excluir rascunho' : 'Excluir orçamento'}</button>` : ''}
       <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
     </div>`, '#/orcamentos');
   if (o.status !== 'cancelado') preCarregarPDF();
@@ -758,8 +758,10 @@ async function telaOrcamento(id) {
     try { await api(`/orcamentos/${id}/cancelar`, { method: 'POST', body: {} }); telaOrcamento(id); } catch (e) { erroTela(e); }
   });
   m.querySelector('#exc')?.addEventListener('click', async () => {
-    if (!(await confirmar('Excluir este rascunho?', 'Esta ação não pode ser desfeita.', 'Excluir', 'perigo'))) return;
-    try { await api(`/orcamentos/${id}`, { method: 'DELETE' }); toast('Rascunho excluído', 'ok'); location.hash = '#/orcamentos'; } catch (e) { erroTela(e); }
+    const aviso = ras ? 'Esta ação não pode ser desfeita.'
+      : `O orçamento #${num4(o.numero)} sai da lista e não pode ser recuperado.${o.status === 'emitido' ? '<br><span class="muted">Se ele já foi enviado ao cliente, prefira “Cancelar orçamento”, que mantém o registro.</span>' : ''}`;
+    if (!(await confirmar(ras ? 'Excluir este rascunho?' : 'Excluir este orçamento?', aviso, 'Excluir', 'perigo'))) return;
+    try { await api(`/orcamentos/${id}`, { method: 'DELETE' }); toast(ras ? 'Rascunho excluído' : 'Orçamento excluído', 'ok'); location.hash = '#/orcamentos'; } catch (e) { erroTela(e); }
   });
 }
 

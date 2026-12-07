@@ -216,9 +216,13 @@ await teste('emitir orçamento congela os dados (snapshot)', async () => {
   await mec.put(`/veiculos/${voyage}`, { modelo: 'Volkswagen Voyage', placa: 'ABC1D23' });
   await mec.put('/config', { oficina_nome: 'MS Mecânica', valor_hora: '100', pix_tipo: 'telefone', pix_chave: '51998765432', pix_nome: 'Marcos Silva', pix_cidade: 'Dois Irmaos', oficina_telefone: '51998765432', oficina_responsavel: 'Marcos Silva', oficina_endereco: 'Rua das Oficinas, 100 — Dois Irmãos/RS' });
 });
-await teste('orçamento emitido não pode ser editado nem excluído', async () => {
+await teste('orçamento emitido não pode ser editado, mas pode ser excluído enquanto não virar OS', async () => {
   assert.equal((await mec.put(`/orcamentos/${orc1}`, { cliente_id: br, veiculo_id: voyage, itens: [], versao: 99 })).status, 400);
-  assert.equal((await mec.del(`/orcamentos/${orc1}`)).status, 400);
+  const dup = await mec.post(`/orcamentos/${orc1}/duplicar`);
+  const d = (await mec.get(`/orcamentos/${dup.dados.id}`)).dados;
+  assert.equal((await mec.post(`/orcamentos/${dup.dados.id}/emitir`, { versao: d.versao })).status, 200, 'emitir cópia');
+  assert.equal((await mec.del(`/orcamentos/${dup.dados.id}`)).status, 200, 'excluir emitido');
+  assert.equal((await mec.get(`/orcamentos/${dup.dados.id}`)).status, 404);
 });
 await teste('duplicar orçamento gera novo rascunho com os mesmos itens', async () => {
   const r = await mec.post(`/orcamentos/${orc1}/duplicar`);
@@ -249,6 +253,7 @@ await teste('converter orçamento em OS (preserva orçamento, sem duplicar)', as
   assert.equal(novamente.dados.id, os1); assert.equal(novamente.dados.ja_existia, true);
   assert.equal((await mec.get(`/orcamentos/${orc1}`)).dados.os.id, os1);
   assert.equal((await mec.get(`/orcamentos/${orc1}`)).dados.itens.length, 5, 'orçamento original intacto');
+  assert.equal((await mec.del(`/orcamentos/${orc1}`)).status, 400, 'convertido em OS não pode ser excluído');
 });
 await teste('converter rascunho também o emite', async () => {
   const o = (await mec.get(`/orcamentos/${orc2}`)).dados;

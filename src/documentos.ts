@@ -177,12 +177,17 @@ export async function cancelarOrcamento(c: Ctx) {
 export async function excluirOrcamento(c: Ctx) {
   const oid = id(c.params.id);
   const o = await carregarOrcamento(c.env, oid);
-  if (o.status !== 'rascunho') throw new HttpError(400, 'Somente rascunhos podem ser excluídos');
-  await c.env.DB.batch([
-    c.env.DB.prepare(`DELETE FROM orcamento_itens WHERE orcamento_id = ?`).bind(oid),
-    c.env.DB.prepare(`DELETE FROM orcamentos WHERE id = ? AND status = 'rascunho'`).bind(oid),
-    registrar(c.env, 'orcamento', oid, 'rascunho_excluido', c.user.id, { numero: o.numero, total: o.total }),
+  // Rascunho, emitido ou cancelado podem ser excluídos. O que já virou OS fica, porque a OS guarda a origem.
+  const os = await c.env.DB.prepare(`SELECT numero FROM ordens_servico WHERE orcamento_id = ?`).bind(oid).first<{ numero: number }>();
+  if (os) throw new HttpError(400, `Este orçamento já virou a OS nº ${String(os.numero).padStart(4, '0')} e não pode ser excluído`);
+  const semOS = `NOT EXISTS (SELECT 1 FROM ordens_servico WHERE orcamento_id = ?)`;
+  const r = await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM orcamento_itens WHERE orcamento_id = ? AND ${semOS}`).bind(oid, oid),
+    c.env.DB.prepare(`DELETE FROM orcamentos WHERE id = ? AND ${semOS}`).bind(oid, oid),
+    registrar(c.env, 'orcamento', oid, o.status === 'rascunho' ? 'rascunho_excluido' : 'excluido', c.user.id,
+      { numero: o.numero, total: o.total, status_anterior: o.status }),
   ]);
+  if (!r[1].meta.changes) throw new HttpError(409, 'O orçamento mudou enquanto era excluído. Abra de novo e confira.');
   return json({ ok: true });
 }
 
