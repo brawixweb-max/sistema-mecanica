@@ -937,10 +937,10 @@ async function telaOS(id) {
     <div class="botoes">
       ${aberta ? `<button class="btn verde inteiro" id="fin">${I.ok} Finalizar ordem de serviço</button>` : ''}
       ${o.status !== 'cancelada' ? `<button class="btn verde" id="zap">${I.zap} Enviar pelo WhatsApp</button><button class="btn" id="pdf">${I.pdf} Gerar PDF</button><button class="btn inteiro" id="mail">${I.mail} Enviar por e-mail</button>` : ''}
-      ${aberta && !o.itens.length ? '<button class="btn perigo inteiro" id="exc">Excluir OS vazia</button>' : ''}
       ${aberta && o.itens.length ? '<button class="btn perigo inteiro" id="canc">Cancelar OS</button>' : ''}
       ${o.status === 'finalizada' && !o.pago_centavos && eu?.perfil === 'admin' ? '<button class="btn perigo inteiro" id="reab">Reabrir OS (administrador)</button>' : ''}
       <a class="btn inteiro" href="#/os">Ver outras OS em aberto</a>
+      ${o.pode_excluir ? '<button class="btn perigo inteiro" id="excos">Excluir OS</button>' : ''}
       <a class="btn inteiro" href="#/">${I.casa} Voltar ao início</a>
     </div>`, '#/os');
   preCarregarPDF();
@@ -991,12 +991,13 @@ async function telaOS(id) {
       if (!ok) return;
       try { await api(`/os/${id}/finalizar`, { method: 'POST', body: { versao } }); toast('OS finalizada', 'ok'); recarregar(); } catch (e) { falhaOS(e); }
     };
-    m.querySelector('#exc')?.addEventListener('click', async () => {
-      if (!(await confirmar('Excluir esta OS vazia?', 'Ela não tem nenhum lançamento.', 'Excluir', 'perigo'))) return;
-      try { await api(`/os/${id}`, { method: 'DELETE' }); toast('OS excluída', 'ok'); location.hash = '#/os'; } catch (e) { erroTela(e); }
-    });
   }
   m.querySelector('#zap')?.addEventListener('click', () => compartilhar('os', o));
+  m.querySelector('#excos')?.addEventListener('click', async () => {
+    const extra = o.status === 'finalizada' ? '<br><span class="muted">Ela também sai dos relatórios.</span>' : '';
+    if (!(await confirmar('Excluir esta OS?', `OS #${num4(o.numero)} de ${esc(o.dados.cliente.nome)} será apagada e não pode ser recuperada.${extra}`, 'Excluir', 'perigo'))) return;
+    try { await api(`/os/${id}`, { method: 'DELETE' }); toast('OS excluída', 'ok'); location.hash = '#/os'; } catch (e) { erroTela(e); }
+  });
   m.querySelector('#mail')?.addEventListener('click', () => enviarPorEmail('os', o));
   m.querySelector('#pdf')?.addEventListener('click', () => compartilhar('os', o, true));
   ligarEstornos(m, recarregar);

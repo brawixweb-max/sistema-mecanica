@@ -324,7 +324,6 @@ await teste('finalizar OS: bloqueia alterações e guarda snapshot com Pix', asy
   assert.equal(o.dados.pix.chave, '+5551998765432');
   assert.equal((await mec.post(`/os/${os3}/itens`, { versao: o.versao, item: { tipo: 'peca', descricao: 'X', quantidade_mil: 1000, valor_unit_centavos: 1 } })).status, 400);
   assert.equal((await mec.post(`/os/${os3}/finalizar`, { versao: o.versao })).status, 400);
-  assert.equal((await mec.del(`/os/${os3}`)).status, 400);
   assert.equal((await mec.get('/inicio')).dados.os_abertas, 2);
 });
 await teste('alterar catálogo/config depois não muda documentos existentes', async () => {

@@ -317,6 +317,18 @@ await teste('excluir veículo e cliente só quando não há documentos nem pagam
   assert.ok(h.includes('excluido'));
 });
 
+await teste('excluir OS: sem pagamento sai (até finalizada); com pagamento fica', async () => {
+  const cli = await novoCliente('Cliente Excluir OS', '51981118888');
+  const semPag = await osFinalizada(cli, 5000);
+  assert.equal((await mec.get(`/os/${semPag}`)).dados.pode_excluir, true);
+  assert.equal((await mec.del(`/os/${semPag}`)).status, 200);
+  assert.equal((await mec.get(`/os/${semPag}`)).status, 404);
+  const comPag = await osFinalizada(cli, 5000);
+  assert.equal((await mov({ cliente_id: cli.id, tipo: 'recebimento', valor: 2000, alocacoes: [{ os_id: comPag, valor: 2000 }] })).status, 201);
+  assert.equal((await mec.get(`/os/${comPag}`)).dados.pode_excluir, false);
+  assert.equal((await mec.del(`/os/${comPag}`)).status, 400, 'com pagamento não sai');
+});
+
 // 10 --------------------------------------------------------------
 await teste('10. relatórios existentes continuam corretos + recebimentos, pendências, créditos e despesas', async () => {
   const r = (await mec.get(`/relatorios?de=${dia(-29)}&ate=${hoje}`)).dados;
