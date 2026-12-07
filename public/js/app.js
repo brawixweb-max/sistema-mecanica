@@ -72,12 +72,17 @@ window.addEventListener('online', () => estado('Conectado', 'ok'));
 class ApiErro extends Error {
   constructor(status, dados) { super(dados?.erro || 'Erro'); this.status = status; this.dados = dados || {}; }
 }
+// Cada navegação ganha um número. Uma leitura que termina depois de o usuário já ter ido para outra tela
+// é descartada, para a tela antiga (mais lenta) não aparecer por cima da nova.
+let navSeq = 0;
+class Cancelado extends ApiErro { constructor() { super(0, { erro: '' }); this.cancelado = true; } }
 
 /** Chamada à API. Só mostra "Salvo" depois da confirmação do servidor. */
 const preCarga = new Map(); // respostas pedidas antecipadamente (usadas uma única vez)
 
 async function api(caminho, { method = 'GET', body } = {}) {
   const escrita = method !== 'GET';
+  const seq = navSeq;
   if (escrita) estado('Salvando…');
   let r;
   try {
@@ -94,6 +99,7 @@ async function api(caminho, { method = 'GET', body } = {}) {
   }
   let dados = null;
   try { dados = await r.json(); } catch { /* sem corpo */ }
+  if (!escrita && seq !== navSeq) throw new Cancelado();
   if (r.status === 401 && caminho !== '/login') {
     eu = null; sujo = null; telaLogin(); throw new ApiErro(401, dados);
   }
@@ -106,7 +112,7 @@ async function api(caminho, { method = 'GET', body } = {}) {
 }
 
 function erroTela(e) {
-  if (e?.status === 401) return;
+  if (e?.status === 401 || e?.cancelado) return;
   toast(e?.message || 'Erro inesperado', 'erro');
 }
 
@@ -1909,6 +1915,7 @@ async function rotear() {
   const params = new URLSearchParams(qs || '');
   const p = caminho.split('/').filter(Boolean);
   rotaAnterior = location.hash;
+  navSeq++;
   sujo = null;
   document.querySelectorAll('.modal-fundo').forEach((x) => x.remove());
   document.body.style.overflow = '';
@@ -1933,7 +1940,7 @@ async function rotear() {
     if (p[0] === 'admin') return await telaAdmin();
     location.hash = '#/';
   } catch (e) {
-    if (e?.status === 401) return;
+    if (e?.status === 401 || e?.cancelado) return;
     tela('Ops', `<div class="card vazio">${esc(e.message)}<br><br><a class="btn" href="#/">Voltar ao início</a></div>`);
   }
 }
@@ -1947,6 +1954,19 @@ window.addEventListener('hashchange', async (e) => {
     }
     return;
   }
+  rotear();
+});
+// Link para a própria rota (por exemplo, a casinha quando o endereço já é #/) não dispara hashchange:
+// nesse caso a tela é montada de novo, para o botão sempre levar ao destino.
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest?.('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey) return;
+  const destino = a.getAttribute('href');
+  const atual = location.hash || '#/';
+  if (destino !== atual && !(destino === '#/' && (atual === '#' || atual === ''))) return;
+  e.preventDefault();
+  if (sujo && sujo() && !(await confirmar('Sair sem salvar?', 'Existem alterações neste orçamento que ainda não foram salvas.', 'Sair sem salvar', 'perigo'))) return;
+  if (destino !== location.hash) history.replaceState(null, '', destino);
   rotear();
 });
 window.addEventListener('beforeunload', (e) => { if (sujo && sujo()) { e.preventDefault(); e.returnValue = ''; } });
