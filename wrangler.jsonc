@@ -21,7 +21,7 @@
   "vars": {
     // Remetente do e-mail (domínio verificado no Resend). Vazio = envio por e-mail desativado.
     // A chave fica como SEGREDO: npx wrangler secret put RESEND_API_KEY
-    "EMAIL_REMETENTE": ""
+    "EMAIL_REMETENTE": "MS Mecânica <msmecanica@brawix.com.br>"
   },
   // roda o Worker perto do banco D1 (menos tempo por consulta)
   "placement": { "mode": "smart" },
