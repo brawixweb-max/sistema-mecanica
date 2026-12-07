@@ -28,9 +28,11 @@ r('GET', '/api/clientes', cad.listarClientes);
 r('POST', '/api/clientes', cad.criarCliente);
 r('GET', '/api/clientes/:id', cad.verCliente);
 r('PUT', '/api/clientes/:id', cad.editarCliente);
+r('DELETE', '/api/clientes/:id', cad.excluirCliente);
 r('POST', '/api/clientes/:id/veiculos', cad.criarVeiculo);
 r('GET', '/api/veiculos/:id', cad.verVeiculo);
 r('PUT', '/api/veiculos/:id', cad.editarVeiculo);
+r('DELETE', '/api/veiculos/:id', cad.excluirVeiculo);
 
 r('GET', '/api/catalogo', cad.listarCatalogo);
 r('POST', '/api/catalogo', cad.criarCatalogo);
@@ -72,6 +74,8 @@ r('PUT', '/api/despesas/:id', desp.editarDespesa);
 r('DELETE', '/api/despesas/:id', desp.excluirDespesa);
 r('GET', '/api/despesas/categorias', desp.listarCategorias);
 r('POST', '/api/despesas/categorias', desp.criarCategoria);
+r('PUT', '/api/despesas/categorias/:id', desp.renomearCategoria);
+r('DELETE', '/api/despesas/categorias/:id', desp.removerCategoria);
 
 r('GET', '/api/relatorios', rel.relatorio);
 r('POST', '/api/relatorios/email', rel.enviarRelatorio);

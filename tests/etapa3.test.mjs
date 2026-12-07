@@ -290,6 +290,33 @@ await teste('despesas: validação, categoria nova, edição com histórico, exc
   assert.equal(JSON.parse(alt.detalhes).antes.valor_centavos, 9990);
 });
 
+await teste('categorias: renomear, nome repetido recusado, remover sem perder despesas antigas', async () => {
+  const c = await mec.post('/despesas/categorias', { nome: 'Lanche' });
+  const d = await mec.post('/despesas', { descricao: 'Pastel', categoria_id: c.dados.id, valor: 800, data: hoje });
+  assert.equal((await mec.put(`/despesas/categorias/${c.dados.id}`, { nome: 'Lanches' })).status, 200);
+  assert.equal((await mec.put(`/despesas/categorias/${c.dados.id}`, { nome: 'combustível' })).status, 400, 'nome de outra categoria');
+  assert.equal((await mec.del(`/despesas/categorias/${c.dados.id}`)).status, 200);
+  const lista = (await mec.get('/despesas/categorias')).dados;
+  assert.ok(!(lista.itens || lista).some((x) => x.id === c.dados.id), 'some da lista');
+  const l = (await mec.get(`/despesas?de=${hoje}&ate=${hoje}`)).dados;
+  assert.equal(l.itens.find((x) => x.id === d.dados.id).categoria, 'Lanches', 'despesa antiga mantém o nome');
+  assert.equal((await mec.put(`/despesas/${d.dados.id}`, { descricao: 'Pastel', categoria_id: c.dados.id, valor: 900, data: hoje })).status, 200, 'editar sem trocar a categoria removida');
+  assert.equal((await mec.post('/despesas', { descricao: 'Outro', categoria_id: c.dados.id, valor: 100, data: hoje })).status, 400, 'nova despesa não usa removida');
+  await mec.del(`/despesas/${d.dados.id}`);
+});
+await teste('excluir veículo e cliente só quando não há documentos nem pagamentos', async () => {
+  const vazio = await novoCliente('Cadastro Duplicado', '51981119999');
+  assert.equal((await mec.del(`/clientes/${oficinaA.id}`)).status, 400, 'cliente com OS fica');
+  assert.equal((await mec.del(`/veiculos/${oficinaA.veiculo}`)).status, 400, 'veículo com OS fica');
+  assert.equal((await mec.del(`/veiculos/${vazio.veiculo}`)).status, 200);
+  assert.equal((await mec.get(`/veiculos/${vazio.veiculo}`)).status, 404);
+  await mec.post(`/clientes/${vazio.id}/veiculos`, { modelo: 'Outro carro', placa: 'TST9Z99', confirmar: true });
+  assert.equal((await mec.del(`/clientes/${vazio.id}`)).status, 200, 'cliente sem histórico sai com os veículos');
+  assert.equal((await mec.get(`/clientes/${vazio.id}`)).status, 404);
+  const h = (await adm.get(`/admin/historico?entidade=cliente&entidade_id=${vazio.id}`)).dados.itens.map((x) => x.acao);
+  assert.ok(h.includes('excluido'));
+});
+
 // 10 --------------------------------------------------------------
 await teste('10. relatórios existentes continuam corretos + recebimentos, pendências, créditos e despesas', async () => {
   const r = (await mec.get(`/relatorios?de=${dia(-29)}&ate=${hoje}`)).dados;

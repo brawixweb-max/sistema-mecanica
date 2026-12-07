@@ -297,3 +297,44 @@ export async function removerCatalogo(c: Ctx) {
   await c.env.DB.prepare(`UPDATE catalogo SET ativo = 0, atualizado_em = datetime('now') WHERE id = ?`).bind(cid).run();
   return json({ ok: true });
 }
+
+// ---------------- exclusão de cadastros ----------------
+// Só sai do sistema o cadastro sem nenhum documento ou pagamento ligado (feito por engano ou duplicado).
+// Com histórico, ele fica, porque orçamentos, OS e recebimentos apontam para ele.
+export async function excluirVeiculo(c: Ctx) {
+  const vid = id(c.params.id);
+  const v = await c.env.DB.prepare(`SELECT id, modelo, placa, cliente_id FROM veiculos WHERE id = ?`).bind(vid).first<Record<string, any>>();
+  if (!v) throw new HttpError(404, 'Veículo não encontrado');
+  const usado = await c.env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM orcamentos WHERE veiculo_id = ?) + (SELECT COUNT(*) FROM ordens_servico WHERE veiculo_id = ?) AS n`,
+  ).bind(vid, vid).first<{ n: number }>();
+  if (usado?.n) throw new HttpError(400, 'Este veículo tem orçamentos ou ordens de serviço e não pode ser excluído');
+  const livre = `NOT EXISTS (SELECT 1 FROM orcamentos WHERE veiculo_id = ?) AND NOT EXISTS (SELECT 1 FROM ordens_servico WHERE veiculo_id = ?)`;
+  const r = await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM veiculos WHERE id = ? AND ${livre}`).bind(vid, vid, vid),
+    registrar(c.env, 'veiculo', vid, 'excluido', c.user.id, { modelo: v.modelo, placa: v.placa, cliente_id: v.cliente_id }),
+  ]);
+  if (!r[0].meta.changes) throw new HttpError(409, 'O veículo foi usado enquanto era excluído. Abra de novo e confira.');
+  return json({ ok: true, cliente_id: v.cliente_id });
+}
+
+export async function excluirCliente(c: Ctx) {
+  const cid = id(c.params.id);
+  const cli = await c.env.DB.prepare(`SELECT id, nome, telefone FROM clientes WHERE id = ?`).bind(cid).first<Record<string, any>>();
+  if (!cli) throw new HttpError(404, 'Cliente não encontrado');
+  const usado = await c.env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM orcamentos WHERE cliente_id = ?) + (SELECT COUNT(*) FROM ordens_servico WHERE cliente_id = ?)
+          + (SELECT COUNT(*) FROM movimentos WHERE cliente_id = ?) AS n`,
+  ).bind(cid, cid, cid).first<{ n: number }>();
+  if (usado?.n) throw new HttpError(400, 'Este cliente tem orçamentos, ordens de serviço ou pagamentos e não pode ser excluído');
+  const livre = `NOT EXISTS (SELECT 1 FROM orcamentos WHERE cliente_id = ?) AND NOT EXISTS (SELECT 1 FROM ordens_servico WHERE cliente_id = ?)
+    AND NOT EXISTS (SELECT 1 FROM movimentos WHERE cliente_id = ?)`;
+  const r = await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE envios_email SET cliente_id = NULL WHERE cliente_id = ? AND ${livre}`).bind(cid, cid, cid, cid),
+    c.env.DB.prepare(`DELETE FROM veiculos WHERE cliente_id = ? AND ${livre}`).bind(cid, cid, cid, cid),
+    c.env.DB.prepare(`DELETE FROM clientes WHERE id = ? AND ${livre}`).bind(cid, cid, cid, cid),
+    registrar(c.env, 'cliente', cid, 'excluido', c.user.id, { nome: cli.nome, telefone: cli.telefone }),
+  ]);
+  if (!r[2].meta.changes) throw new HttpError(409, 'O cliente foi usado enquanto era excluído. Abra de novo e confira.');
+  return json({ ok: true });
+}

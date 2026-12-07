@@ -1,7 +1,7 @@
 // Service worker: deixa o app instalável e abre mais rápido.
 // Guarda SÓ os arquivos do aplicativo (telas, estilos, imagens). Dados (/api) vêm sempre do servidor.
 // Ao publicar uma versão nova, altere VERSAO (igual a public/js/versao.js).
-const VERSAO = '1.2.8';
+const VERSAO = '1.2.9';
 const CACHE = 'ms-oficina-' + VERSAO;
 const ESSENCIAIS = ['/', '/app.css', '/js/app.js', '/js/comum.js', '/js/versao.js', '/logo.webp', '/manifest.webmanifest'];
 

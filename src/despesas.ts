@@ -15,8 +15,9 @@ function dados(b: Record<string, unknown>) {
   };
 }
 
-async function checarCategoria(env: Env, cid: number) {
-  const c = await env.DB.prepare(`SELECT id FROM despesa_categorias WHERE id = ? AND ativo = 1`).bind(cid).first();
+async function checarCategoria(env: Env, cid: number, atual: number | null = null) {
+  // Uma categoria removida continua valendo para a despesa que já era dela (editar a despesa não obriga a trocar).
+  const c = await env.DB.prepare(`SELECT id FROM despesa_categorias WHERE id = ? AND (ativo = 1 OR id = ?)`).bind(cid, atual ?? 0).first();
   if (!c) throw new HttpError(400, 'Categoria inválida');
 }
 
@@ -101,9 +102,9 @@ export async function criarDespesa(c: Ctx) {
 export async function editarDespesa(c: Ctx) {
   const did = id(c.params.id);
   const d = dados(await corpo(c.req));
-  await checarCategoria(c.env, d.categoria_id);
-  const antes = await c.env.DB.prepare(`SELECT descricao, categoria_id, valor_centavos, data, forma, observacao FROM despesas WHERE id = ? AND excluida_em IS NULL`).bind(did).first();
+  const antes = await c.env.DB.prepare(`SELECT descricao, categoria_id, valor_centavos, data, forma, observacao FROM despesas WHERE id = ? AND excluida_em IS NULL`).bind(did).first<Record<string, any>>();
   if (!antes) throw new HttpError(404, 'Despesa não encontrada');
+  await checarCategoria(c.env, d.categoria_id, antes.categoria_id);
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE despesas SET descricao = ?, categoria_id = ?, valor_centavos = ?, data = ?, forma = ?, observacao = ?, atualizado_em = datetime('now')
@@ -121,6 +122,35 @@ export async function excluirDespesa(c: Ctx) {
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE despesas SET excluida_em = datetime('now') WHERE id = ? AND excluida_em IS NULL`).bind(did),
     registrar(c.env, 'despesa', did, 'excluida', c.user.id, antes),
+  ]);
+  return json({ ok: true });
+}
+
+export async function renomearCategoria(c: Ctx) {
+  const cid = id(c.params.id);
+  const b = await corpo(c.req);
+  const nome = texto(b.nome, 40, true, 'Nome da categoria')!.replace(/\s+/g, ' ');
+  const cat = await c.env.DB.prepare(`SELECT id, nome FROM despesa_categorias WHERE id = ? AND ativo = 1`).bind(cid).first<{ id: number; nome: string }>();
+  if (!cat) throw new HttpError(404, 'Categoria não encontrada');
+  const outra = await c.env.DB.prepare(`SELECT id, ativo FROM despesa_categorias WHERE nome = ? AND id <> ?`).bind(nome, cid).first<{ id: number; ativo: number }>();
+  if (outra) throw new HttpError(400, outra.ativo ? 'Já existe uma categoria com esse nome' : 'Esse nome é de uma categoria removida. Crie a categoria com esse nome para usá-la de novo.');
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE despesa_categorias SET nome = ? WHERE id = ?`).bind(nome, cid),
+    registrar(c.env, 'despesa_categoria', cid, 'renomeada', c.user.id, { de: cat.nome, para: nome }),
+  ]);
+  return json({ ok: true });
+}
+
+export async function removerCategoria(c: Ctx) {
+  const cid = id(c.params.id);
+  const cat = await c.env.DB.prepare(`SELECT id, nome FROM despesa_categorias WHERE id = ? AND ativo = 1`).bind(cid).first<{ id: number; nome: string }>();
+  if (!cat) throw new HttpError(404, 'Categoria não encontrada');
+  const qtd = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM despesa_categorias WHERE ativo = 1`).first<{ n: number }>();
+  if ((qtd?.n ?? 0) <= 1) throw new HttpError(400, 'É preciso manter pelo menos uma categoria');
+  // Sai da lista de escolha; as despesas que já usam a categoria continuam com o nome dela nos totais e relatórios.
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE despesa_categorias SET ativo = 0 WHERE id = ?`).bind(cid),
+    registrar(c.env, 'despesa_categoria', cid, 'removida', c.user.id, { nome: cat.nome }),
   ]);
   return json({ ok: true });
 }

@@ -375,6 +375,7 @@ function listaDocs(lista, tipo) {
 async function telaCliente(id) {
   const [c, f] = await Promise.all([api(`/clientes/${id}`), api(`/clientes/${id}/financeiro`)]);
   const tel = c.telefone;
+  const semHist = !c.orcamentos.length && !c.ordens.length && !(f.movimentos || []).length;
   const m = tela(c.nome, `
     <div class="card">
       <h2>Dados <button class="btn peq" id="ed">${I.edit} Editar</button></h2>
@@ -395,11 +396,17 @@ async function telaCliente(id) {
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
     <div class="card" id="hist">${listaDocs(c.orcamentos, 'orc')}</div>
-    ${htmlMovimentos(f.movimentos)}`, '#/clientes');
+    ${htmlMovimentos(f.movimentos)}
+    ${semHist ? '<button class="btn perigo bloco" id="excc">Excluir cliente</button>' : ''}`, '#/clientes');
   ligarEstornos(m, () => telaCliente(id));
   m.querySelector('#ed').onclick = async () => { if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); telaCliente(id); } };
   m.querySelector('#addv').onclick = async () => { if (await modalVeiculo(c.id)) { toast('Veículo salvo', 'ok'); telaCliente(id); } };
   m.querySelectorAll('[data-os]').forEach((b) => (b.onclick = () => abrirNovaOS(c.id, Number(b.dataset.os))));
+  m.querySelector('#excc')?.addEventListener('click', async () => {
+    const veics = c.veiculos.length ? `<br><span class="muted">${c.veiculos.length === 1 ? 'O veículo dele também sai' : `Os ${c.veiculos.length} veículos dele também saem`}.</span>` : '';
+    if (!(await confirmar('Excluir este cliente?', `${esc(c.nome)} sai do sistema e não pode ser recuperado.${veics}`, 'Excluir', 'perigo'))) return;
+    try { await api(`/clientes/${id}`, { method: 'DELETE' }); toast('Cliente excluído', 'ok'); location.hash = '#/clientes'; } catch (e) { erroTela(e); }
+  });
   m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
     m.querySelectorAll('[data-aba]').forEach((x) => x.classList.toggle('on', x === b));
     m.querySelector('#hist').innerHTML = b.dataset.aba === 'os' ? listaDocs(c.ordens, 'os') : listaDocs(c.orcamentos, 'orc');
@@ -419,9 +426,14 @@ async function telaVeiculo(id) {
       <button class="btn primario" id="os">Abrir OS</button>
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
-    <div class="card" id="hist">${listaDocs(v.orcamentos, 'orc')}</div>`, `#/clientes/${v.cliente_id}`);
+    <div class="card" id="hist">${listaDocs(v.orcamentos, 'orc')}</div>
+    ${!v.orcamentos.length && !v.ordens.length ? '<button class="btn perigo bloco" id="excv">Excluir veículo</button>' : ''}`, `#/clientes/${v.cliente_id}`);
   m.querySelector('#ed').onclick = async () => { if (await modalVeiculo(v.cliente_id, v)) { toast('Veículo salvo', 'ok'); telaVeiculo(id); } };
   m.querySelector('#os').onclick = () => abrirNovaOS(v.cliente_id, v.id);
+  m.querySelector('#excv')?.addEventListener('click', async () => {
+    if (!(await confirmar('Excluir este veículo?', `${esc(v.modelo)} — ${esc(formatarPlaca(v.placa))} sai do cadastro de ${esc(v.cliente)}.`, 'Excluir', 'perigo'))) return;
+    try { await api(`/veiculos/${id}`, { method: 'DELETE' }); toast('Veículo excluído', 'ok'); location.hash = `#/clientes/${v.cliente_id}`; } catch (e) { erroTela(e); }
+  });
   m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
     m.querySelectorAll('[data-aba]').forEach((x) => x.classList.toggle('on', x === b));
     m.querySelector('#hist').innerHTML = b.dataset.aba === 'os' ? listaDocs(v.ordens, 'os') : listaDocs(v.orcamentos, 'orc');
@@ -1439,6 +1451,43 @@ async function tratarNovaCategoria(select, anterior) {
   } catch (e) { erroTela(e); select.value = anterior || ''; }
 }
 
+/** Lista das categorias com renomear e remover. A removida sai da escolha; despesas antigas mantêm o nome. */
+async function gerenciarCategorias(aoMudar) {
+  let mudou = false;
+  const lista = await categorias(true);
+  modal(`<h3>Categorias de despesa</h3>
+    <ul class="lista">${lista.map((c) => `<li><div class="linha" style="cursor:default"><div class="p"><b>${esc(c.nome)}</b></div>
+      <div class="botoes" style="margin:0;flex-wrap:nowrap"><button class="btn peq" data-ren="${c.id}">Renomear</button><button class="btn peq perigo" data-rem="${c.id}">Remover</button></div></div></li>`).join('')}</ul>
+    <p class="muted" style="font-size:.85rem;margin:12px 0 0">Ao remover, a categoria some da lista, mas as despesas já lançadas nela continuam com o nome dela nos totais e relatórios.</p>
+    <div class="botoes"><button class="btn inteiro" data-fechar>Fechar</button></div>`,
+  (mm, fechar, fundo) => {
+    fundo.addEventListener('fechado', () => { if (mudou) aoMudar(); });
+    const nomeDe = (cid) => lista.find((c) => c.id === cid)?.nome || '';
+    mm.querySelectorAll('[data-ren]').forEach((b) => (b.onclick = async () => {
+      const cid = Number(b.dataset.ren);
+      fechar();
+      const nome = await new Promise((resolve) => {
+        let res = null;
+        modal(`<h3>Renomear categoria</h3><form id="fr"><div class="campo"><label>Nome *</label><input name="nome" required maxlength="40" value="${esc(nomeDe(cid))}"></div>
+          <div class="botoes"><button type="button" class="btn" data-fechar>Cancelar</button><button class="btn primario">Salvar</button></div></form>`,
+        (m2, f2, fundo2) => { fundo2.addEventListener('fechado', () => resolve(res)); m2.querySelector('#fr').onsubmit = (e) => { e.preventDefault(); res = e.target.nome.value.trim(); f2(); }; });
+      });
+      if (nome && nome !== nomeDe(cid)) {
+        try { await api(`/despesas/categorias/${cid}`, { method: 'PUT', body: { nome } }); toast('Categoria renomeada', 'ok'); mudou = true; } catch (e) { erroTela(e); }
+      }
+      if (mudou) aoMudar(); else gerenciarCategorias(aoMudar);
+    }));
+    mm.querySelectorAll('[data-rem]').forEach((b) => (b.onclick = async () => {
+      const cid = Number(b.dataset.rem);
+      fechar();
+      if (await confirmar('Remover esta categoria?', `${esc(nomeDe(cid))} sai da lista de categorias.<br><span class="muted">As despesas já lançadas nela não mudam.</span>`, 'Remover', 'perigo')) {
+        try { await api(`/despesas/categorias/${cid}`, { method: 'DELETE' }); toast('Categoria removida', 'ok'); mudou = true; } catch (e) { erroTela(e); }
+      }
+      if (mudou) aoMudar(); else gerenciarCategorias(aoMudar);
+    }));
+  });
+}
+
 function formDespesa(d, cats) {
   return `<div class="campo"><label>Descrição *</label><input name="descricao" required maxlength="150" value="${esc(d.descricao)}" placeholder="Ex.: Gasolina" list="sugDesp"></div>
     <datalist id="sugDesp"><option>Gasolina</option><option>Almoço</option><option>Compra de material</option><option>Estacionamento</option><option>Ferramentas</option></datalist>
@@ -1474,6 +1523,7 @@ async function telaDespesas(params) {
       <div class="chips">${PERIODOS.map(([k, t]) => `<button type="button" class="chip" data-p="${k}">${t}</button>`).join('')}</div>
       <div class="grade2" id="pers" style="margin-top:10px"><div class="campo"><label>De</label><input id="de" type="date"></div><div class="campo"><label>Até</label><input id="ate" type="date"></div></div>
       <div class="campo" style="margin:10px 0 0"><label>Categoria</label><select id="fcat"><option value="">Todas as categorias</option>${cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></div>
+      <button type="button" class="link-sec" id="gcat" style="border:0;background:none;width:100%;cursor:pointer">Gerenciar categorias</button>
     </div>
     <div id="res"></div>`);
   const g = (x) => m.querySelector(x);
@@ -1496,7 +1546,9 @@ async function telaDespesas(params) {
     } catch (er) { erroTela(er); } finally { b.disabled = false; }
   };
 
-  const editar = (d) => modal(`<h3>Editar despesa</h3><form id="fm">${formDespesa(d, cacheCategorias)}
+  g('#gcat').onclick = () => gerenciarCategorias(() => { cacheCategorias = null; telaDespesas(params); });
+  const opcoesDe = (d) => (cacheCategorias.some((c) => c.id === d.categoria_id) ? cacheCategorias : [{ id: d.categoria_id, nome: `${d.categoria} (removida)` }, ...cacheCategorias]);
+  const editar = (d) => modal(`<h3>Editar despesa</h3><form id="fm">${formDespesa(d, opcoesDe(d))}
       <div class="botoes"><button type="button" class="btn perigo" id="exc">Excluir</button><button class="btn primario">Salvar</button></div></form>`,
   (mm, fechar) => {
     const sel = mm.querySelector('[name=categoria_id]');
