@@ -1,5 +1,6 @@
 // Geração de PDF no navegador (jsPDF + AutoTable), carregado só quando o usuário pede.
-// Texto selecionável, vetorial, fonte padrão Helvetica, compressão ligada, sem imagens.
+// Texto selecionável, vetorial, fonte padrão Helvetica, compressão ligada. A única imagem é o logo da
+// oficina, reduzido para um JPEG pequeno (cerca de 10 KB) para o PDF continuar leve.
 import { moeda, formatarTelefone, formatarPlaca, escalaParaTexto } from './comum.js';
 import { gerarPix, matrizQR } from './pix.js';
 
@@ -21,6 +22,38 @@ async function bibliotecas() {
   }
   await carregando;
   return window.jspdf.jsPDF;
+}
+
+// Logo da oficina no cabeçalho: /logo.webp redimensionado num canvas e convertido em JPEG pequeno.
+// Se o logo não carregar, o PDF sai normalmente, só sem ele.
+let logoPronto = null;
+function logoPDF() {
+  if (!logoPronto) {
+    logoPronto = new Promise((ok) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = 220, h = Math.round((w * img.naturalHeight) / img.naturalWidth);
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(img, 0, 0, w, h);
+          ok({ dados: c.toDataURL('image/jpeg', 0.82), proporcao: h / w });
+        } catch { ok(null); }
+      };
+      img.onerror = () => ok(null);
+      img.src = '/logo.webp';
+    }).then((l) => { if (!l) logoPronto = null; return l; });
+  }
+  return logoPronto;
+}
+async function desenharLogo(pdf, R) {
+  const l = await logoPDF();
+  if (!l) return;
+  const w = 18;
+  try { pdf.addImage(l.dados, 'JPEG', R - w, 7, w, w * l.proporcao, 'logo-oficina', 'FAST'); } catch { /* sem logo */ }
 }
 
 const AZUL = [27, 54, 93];      // azul-marinho
@@ -57,6 +90,7 @@ export async function gerarPDF(tipo, d) {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   pdf.setProperties({ title: '', creator: 'BRAWIX', author: d.dados.oficina.nome });
   const L = 16, R = 194, W = R - L; // margens
+  await desenharLogo(pdf, R);
   const ehOS = tipo === 'os';
   const numero = String(d.numero).padStart(4, '0');
   const titulo = ehOS ? 'ORDEM DE SERVIÇO' : 'ORÇAMENTO';
@@ -226,7 +260,7 @@ export async function gerarPDF(tipo, d) {
 }
 
 /** Baixa as bibliotecas antecipadamente (o compartilhamento fica mais rápido). */
-export function preCarregar() { return bibliotecas().catch(() => {}); }
+export function preCarregar() { logoPDF(); return bibliotecas().catch(() => {}); }
 
 /**
  * Relatório consolidado de serviços executados (fechamento por cliente ou geral).
@@ -237,6 +271,7 @@ export async function gerarRelatorioPDF(r) {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   pdf.setProperties({ title: '', creator: 'BRAWIX', author: r.oficina.nome });
   const L = 16, R = 194, W = R - L;
+  await desenharLogo(pdf, R);
   const of = r.oficina;
   const dataISO = (s) => s.split('-').reverse().join('/');
   const titulo = 'RELATÓRIO DE SERVIÇOS';
@@ -341,6 +376,7 @@ export async function gerarDespesasPDF(r) {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   pdf.setProperties({ title: '', creator: 'BRAWIX', author: r.oficina.nome });
   const L = 16, R = 194;
+  await desenharLogo(pdf, R);
   const of = r.oficina;
   const dataISO = (s) => s.split('-').reverse().join('/');
   const FORMAS = { dinheiro: 'Dinheiro', pix: 'PIX', transferencia: 'Transferência', cartao: 'Cartão', outro: 'Outro' };
