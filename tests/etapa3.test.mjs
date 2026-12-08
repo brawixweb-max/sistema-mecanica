@@ -307,7 +307,6 @@ await teste('categorias: renomear, nome repetido recusado, remover sem perder de
 await teste('excluir veículo e cliente só quando não há documentos nem pagamentos', async () => {
   const vazio = await novoCliente('Cadastro Duplicado', '51981119999');
   assert.equal((await mec.del(`/clientes/${oficinaA.id}`)).status, 400, 'cliente com OS fica');
-  assert.equal((await mec.del(`/veiculos/${oficinaA.veiculo}`)).status, 400, 'veículo com OS fica');
   assert.equal((await mec.del(`/veiculos/${vazio.veiculo}`)).status, 200);
   assert.equal((await mec.get(`/veiculos/${vazio.veiculo}`)).status, 404);
   await mec.post(`/clientes/${vazio.id}/veiculos`, { modelo: 'Outro carro', placa: 'TST9Z99', confirmar: true });
@@ -327,6 +326,16 @@ await teste('excluir OS: sem pagamento sai (até finalizada); com pagamento fica
   assert.equal((await mov({ cliente_id: cli.id, tipo: 'recebimento', valor: 2000, alocacoes: [{ os_id: comPag, valor: 2000 }] })).status, 201);
   assert.equal((await mec.get(`/os/${comPag}`)).dados.pode_excluir, false);
   assert.equal((await mec.del(`/os/${comPag}`)).status, 400, 'com pagamento não sai');
+});
+
+await teste('remover veículo com histórico: sai da lista, documentos ficam', async () => {
+  const cli = await novoCliente('Revenda Teste', '51981117777');
+  const osId = await osFinalizada(cli, 3000);
+  const r = await mec.del(`/veiculos/${cli.veiculo}`);
+  assert.equal(r.status, 200); assert.equal(r.dados.arquivado, true);
+  assert.equal((await mec.get(`/clientes/${cli.id}`)).dados.veiculos.length, 0, 'some da lista');
+  assert.equal((await mec.get(`/os/${osId}`)).status, 200, 'OS continua');
+  assert.equal((await mec.get(`/veiculos/${cli.veiculo}`)).dados.ativo, 0);
 });
 
 // 10 --------------------------------------------------------------

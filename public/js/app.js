@@ -40,6 +40,7 @@ const I = {
   pecas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
   zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
@@ -396,8 +397,9 @@ async function telaCliente(id) {
       <h2>Veículos <button class="btn peq azul" id="addv">${I.mais} Veículo</button></h2>
       ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li>
         <a class="linha" href="#/veiculos/${v.id}"><div class="p"><b>${esc(v.modelo)}</b><span>${esc(formatarPlaca(v.placa))}</span></div><span class="seta">›</span></a>
-        <div class="botoes" style="padding-bottom:12px">
-          <button class="btn peq primario inteiro" data-os="${v.id}">Abrir OS</button>
+        <div class="botoes linha-veic" style="padding-bottom:12px">
+          <button class="btn peq primario" data-os="${v.id}">Abrir OS</button>
+          <button class="btn peq perigo" data-rmv="${v.id}" aria-label="Remover ${esc(v.modelo)}" title="Remover veículo">${I.lixo}</button>
         </div></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
@@ -408,6 +410,7 @@ async function telaCliente(id) {
   m.querySelector('#ed').onclick = async () => { if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); telaCliente(id); } };
   m.querySelector('#addv').onclick = async () => { if (await modalVeiculo(c.id)) { toast('Veículo salvo', 'ok'); telaCliente(id); } };
   m.querySelectorAll('[data-os]').forEach((b) => (b.onclick = () => abrirNovaOS(c.id, Number(b.dataset.os))));
+  m.querySelectorAll('[data-rmv]').forEach((b) => (b.onclick = () => removerVeiculo(c.veiculos.find((v) => v.id === Number(b.dataset.rmv)), () => telaCliente(id))));
   m.querySelector('#excc')?.addEventListener('click', async () => {
     const veics = c.veiculos.length ? `<br><span class="muted">${c.veiculos.length === 1 ? 'O veículo dele também sai' : `Os ${c.veiculos.length} veículos dele também saem`}.</span>` : '';
     if (!(await confirmar('Excluir este cliente?', `${esc(c.nome)} sai do sistema e não pode ser recuperado.${veics}`, 'Excluir', 'perigo'))) return;
@@ -419,6 +422,13 @@ async function telaCliente(id) {
   }));
 }
 
+/** Remove o veículo da lista do cliente. Sem histórico, é apagado; com orçamentos ou OS, só sai da lista. */
+async function removerVeiculo(v, depois) {
+  if (!v) return;
+  if (!(await confirmar('Remover este veículo?', `${esc(v.modelo)} — ${esc(formatarPlaca(v.placa))} sai da lista do cliente.<br><span class="muted">Orçamentos e OS antigos dele continuam no histórico.</span>`, 'Remover', 'perigo'))) return;
+  try { await api(`/veiculos/${v.id}`, { method: 'DELETE' }); toast('Veículo removido', 'ok'); depois(); } catch (e) { erroTela(e); }
+}
+
 async function telaVeiculo(id) {
   const v = await api(`/veiculos/${id}`);
   const m = tela(v.modelo, `
@@ -428,18 +438,14 @@ async function telaVeiculo(id) {
       <dt>Cliente</dt><dd><a href="#/clientes/${v.cliente_id}">${esc(v.cliente)}</a></dd></dl>
     </div>
     <div class="botoes" style="margin-bottom:14px">
-      <a class="btn" href="#/orcamentos/novo?cliente=${v.cliente_id}&veiculo=${v.id}">Novo orçamento</a>
-      <button class="btn primario" id="os">Abrir OS</button>
+      <button class="btn primario inteiro" id="os">Abrir OS</button>
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
     <div class="card" id="hist">${listaDocs(v.orcamentos, 'orc')}</div>
-    ${!v.orcamentos.length && !v.ordens.length ? '<button class="btn perigo bloco" id="excv">Excluir veículo</button>' : ''}`, `#/clientes/${v.cliente_id}`);
+    ${v.ativo ? `<button class="btn perigo bloco" id="excv">${I.lixo} Remover veículo</button>` : '<div class="aviso amarelo">Veículo removido da lista do cliente.</div>'}`, `#/clientes/${v.cliente_id}`);
   m.querySelector('#ed').onclick = async () => { if (await modalVeiculo(v.cliente_id, v)) { toast('Veículo salvo', 'ok'); telaVeiculo(id); } };
   m.querySelector('#os').onclick = () => abrirNovaOS(v.cliente_id, v.id);
-  m.querySelector('#excv')?.addEventListener('click', async () => {
-    if (!(await confirmar('Excluir este veículo?', `${esc(v.modelo)} — ${esc(formatarPlaca(v.placa))} sai do cadastro de ${esc(v.cliente)}.`, 'Excluir', 'perigo'))) return;
-    try { await api(`/veiculos/${id}`, { method: 'DELETE' }); toast('Veículo excluído', 'ok'); location.hash = `#/clientes/${v.cliente_id}`; } catch (e) { erroTela(e); }
-  });
+  m.querySelector('#excv')?.addEventListener('click', () => removerVeiculo(v, () => { location.hash = `#/clientes/${v.cliente_id}`; }));
   m.querySelectorAll('[data-aba]').forEach((b) => (b.onclick = () => {
     m.querySelectorAll('[data-aba]').forEach((x) => x.classList.toggle('on', x === b));
     m.querySelector('#hist').innerHTML = b.dataset.aba === 'os' ? listaDocs(v.ordens, 'os') : listaDocs(v.orcamentos, 'orc');

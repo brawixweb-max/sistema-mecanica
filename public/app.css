@@ -311,3 +311,5 @@ details { margin-bottom: 12px; }
 .linha-info b { color: var(--texto); }
 .filtro-rel .chips { margin: 0; }
 #res > .botoes { margin-bottom: 14px; }
+.botoes.linha-veic { grid-template-columns: 1fr auto; }
+.botoes.linha-veic .perigo { padding: 8px 14px; }

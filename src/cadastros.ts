@@ -121,7 +121,7 @@ export async function listarClientes(c: Ctx) {
   const q = (c.url.searchParams.get('q') || '').trim().slice(0, 60);
   let r;
   const campos = `c.id, c.nome, c.telefone, c.email,
-    (SELECT GROUP_CONCAT(v.modelo || ' ' || v.placa, ' · ') FROM veiculos v WHERE v.cliente_id = c.id) AS veiculos`;
+    (SELECT GROUP_CONCAT(v.modelo || ' ' || v.placa, ' · ') FROM veiculos v WHERE v.cliente_id = c.id AND v.ativo = 1) AS veiculos`;
   if (q) {
     const like = `%${textoBusca(q)}%`;
     const dig = q.replace(/\D/g, '');
@@ -171,7 +171,7 @@ export async function verCliente(c: Ctx) {
   const cli = await c.env.DB.prepare(`SELECT id, nome, telefone, email, criado_em FROM clientes WHERE id = ?`).bind(cid).first();
   if (!cli) throw new HttpError(404, 'Cliente não encontrado');
   const [veic, orc, os] = await Promise.all([
-    c.env.DB.prepare(`SELECT id, modelo, placa FROM veiculos WHERE cliente_id = ? ORDER BY id`).bind(cid).all(),
+    c.env.DB.prepare(`SELECT id, modelo, placa FROM veiculos WHERE cliente_id = ? AND ativo = 1 ORDER BY id`).bind(cid).all(),
     c.env.DB.prepare(
       `SELECT o.id, o.numero, o.status, o.total, o.criado_em, v.modelo, v.placa FROM orcamentos o JOIN veiculos v ON v.id = o.veiculo_id
        WHERE o.cliente_id = ? ORDER BY o.id DESC LIMIT 20`,
@@ -195,7 +195,7 @@ function dadosVeiculo(b: Record<string, unknown>) {
 async function checarPlaca(env: Env, placa: string, ignorarId = 0) {
   const r = await env.DB.prepare(
     `SELECT v.id, v.modelo, v.placa, c.id AS cliente_id, c.nome AS cliente FROM veiculos v JOIN clientes c ON c.id = v.cliente_id
-     WHERE v.placa = ? AND v.id <> ? LIMIT 3`,
+     WHERE v.placa = ? AND v.id <> ? AND v.ativo = 1 LIMIT 3`,
   ).bind(placa, ignorarId).all();
   return r.results;
 }
@@ -232,7 +232,7 @@ export async function editarVeiculo(c: Ctx) {
 export async function verVeiculo(c: Ctx) {
   const vid = id(c.params.id);
   const v = await c.env.DB.prepare(
-    `SELECT v.id, v.modelo, v.placa, v.cliente_id, c.nome AS cliente, c.telefone FROM veiculos v JOIN clientes c ON c.id = v.cliente_id WHERE v.id = ?`,
+    `SELECT v.id, v.modelo, v.placa, v.ativo, v.cliente_id, c.nome AS cliente, c.telefone FROM veiculos v JOIN clientes c ON c.id = v.cliente_id WHERE v.id = ?`,
   ).bind(vid).first();
   if (!v) throw new HttpError(404, 'Veículo não encontrado');
   const [orc, os] = await Promise.all([
@@ -308,7 +308,14 @@ export async function excluirVeiculo(c: Ctx) {
   const usado = await c.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM orcamentos WHERE veiculo_id = ?) + (SELECT COUNT(*) FROM ordens_servico WHERE veiculo_id = ?) AS n`,
   ).bind(vid, vid).first<{ n: number }>();
-  if (usado?.n) throw new HttpError(400, 'Este veículo tem orçamentos ou ordens de serviço e não pode ser excluído');
+  if (usado?.n) {
+    // com orçamentos ou OS: sai da lista do cliente (vendido, não volta mais), e o histórico fica intacto
+    await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE veiculos SET ativo = 0, atualizado_em = datetime('now') WHERE id = ?`).bind(vid),
+      registrar(c.env, 'veiculo', vid, 'removido_da_lista', c.user.id, { modelo: v.modelo, placa: v.placa, cliente_id: v.cliente_id }),
+    ]);
+    return json({ ok: true, arquivado: true, cliente_id: v.cliente_id });
+  }
   const livre = `NOT EXISTS (SELECT 1 FROM orcamentos WHERE veiculo_id = ?) AND NOT EXISTS (SELECT 1 FROM ordens_servico WHERE veiculo_id = ?)`;
   const r = await c.env.DB.batch([
     c.env.DB.prepare(`DELETE FROM veiculos WHERE id = ? AND ${livre}`).bind(vid, vid, vid),
