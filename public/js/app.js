@@ -395,12 +395,9 @@ async function telaCliente(id) {
     ${htmlFinanceiroCliente(c, f)}
     <div class="card">
       <h2>Veículos <button class="btn peq azul" id="addv">${I.mais} Veículo</button></h2>
-      ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li>
+      ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li class="veic-li">
         <a class="linha" href="#/veiculos/${v.id}"><div class="p"><b>${esc(v.modelo)}</b><span>${esc(formatarPlaca(v.placa))}</span></div><span class="seta">›</span></a>
-        <div class="botoes linha-veic" style="padding-bottom:12px">
-          <button class="btn peq primario" data-os="${v.id}">Abrir OS</button>
-          <button class="btn peq perigo" data-rmv="${v.id}" aria-label="Remover ${esc(v.modelo)}" title="Remover veículo">${I.lixo}</button>
-        </div></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
+        <button class="btn peq perigo" data-rmv="${v.id}" aria-label="Remover ${esc(v.modelo)}" title="Remover veículo">${I.lixo}</button></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
     <div class="card" id="hist">${listaDocs(c.orcamentos, 'orc')}</div>
@@ -409,7 +406,6 @@ async function telaCliente(id) {
   ligarEstornos(m, () => telaCliente(id));
   m.querySelector('#ed').onclick = async () => { if (await modalCliente(c)) { toast('Cliente salvo', 'ok'); telaCliente(id); } };
   m.querySelector('#addv').onclick = async () => { if (await modalVeiculo(c.id)) { toast('Veículo salvo', 'ok'); telaCliente(id); } };
-  m.querySelectorAll('[data-os]').forEach((b) => (b.onclick = () => abrirNovaOS(c.id, Number(b.dataset.os))));
   m.querySelectorAll('[data-rmv]').forEach((b) => (b.onclick = () => removerVeiculo(c.veiculos.find((v) => v.id === Number(b.dataset.rmv)), () => telaCliente(id))));
   m.querySelector('#excc')?.addEventListener('click', async () => {
     const veics = c.veiculos.length ? `<br><span class="muted">${c.veiculos.length === 1 ? 'O veículo dele também sai' : `Os ${c.veiculos.length} veículos dele também saem`}.</span>` : '';

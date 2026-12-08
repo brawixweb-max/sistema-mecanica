@@ -311,5 +311,6 @@ details { margin-bottom: 12px; }
 .linha-info b { color: var(--texto); }
 .filtro-rel .chips { margin: 0; }
 #res > .botoes { margin-bottom: 14px; }
-.botoes.linha-veic { grid-template-columns: 1fr auto; }
-.botoes.linha-veic .perigo { padding: 8px 14px; }
+.veic-li { display: flex; align-items: center; gap: 10px; }
+.veic-li .linha { flex: 1; min-width: 0; }
+.veic-li .perigo { padding: 8px 12px; }
