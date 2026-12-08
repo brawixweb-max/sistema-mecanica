@@ -397,8 +397,7 @@ async function telaCliente(id) {
       ${c.veiculos.length ? `<ul class="lista">${c.veiculos.map((v) => `<li>
         <a class="linha" href="#/veiculos/${v.id}"><div class="p"><b>${esc(v.modelo)}</b><span>${esc(formatarPlaca(v.placa))}</span></div><span class="seta">›</span></a>
         <div class="botoes" style="padding-bottom:12px">
-          <a class="btn peq" href="#/orcamentos/novo?cliente=${c.id}&veiculo=${v.id}">Novo orçamento</a>
-          <button class="btn peq primario" data-os="${v.id}">Abrir OS</button>
+          <button class="btn peq primario inteiro" data-os="${v.id}">Abrir OS</button>
         </div></li>`).join('')}</ul>` : '<div class="vazio">Nenhum veículo. Cadastre o primeiro.</div>'}
     </div>
     <div class="abas"><button class="on" data-aba="orc">Orçamentos</button><button data-aba="os">Ordens de serviço</button></div>
