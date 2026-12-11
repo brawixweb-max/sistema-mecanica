@@ -49,6 +49,20 @@ function logoPDF() {
   }
   return logoPronto;
 }
+/** Busca uma foto da OS e reduz para o PDF (lado maior 900 px, JPEG 70%: em geral 50 a 120 KB). */
+async function fotoPDF(fid) {
+  try {
+    const r = await fetch(`/api/fotos/${fid}`, { credentials: 'same-origin' });
+    if (!r.ok) return null;
+    const bmp = await createImageBitmap(await r.blob());
+    const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(bmp, 0, 0, w, h);
+    return { dados: c.toDataURL('image/jpeg', 0.7), w, h };
+  } catch { return null; }
+}
+
 async function desenharLogo(pdf, R) {
   const l = await logoPDF();
   if (!l) return;
@@ -248,6 +262,29 @@ export async function gerarPDF(tipo, d) {
     const linhasPix = pdf.splitTextToSize(codigoPix, R - xt - 4);
     pdf.text(linhasPix.slice(0, 4), xt, y + 30);
     y += tamQR + 16;
+  }
+
+  // ---------- fotos da OS (página própria, 6 por página, reduzidas para o PDF continuar leve) ----------
+  if (ehOS && Array.isArray(d.fotos) && d.fotos.length) {
+    const fotos = (await Promise.all(d.fotos.map((f) => fotoPDF(f.id)))).filter(Boolean);
+    const gap = 6, cw = (W - gap) / 2, ch = 66;
+    fotos.forEach((f, i) => {
+      const naPag = i % 6;
+      if (naPag === 0) {
+        pdf.addPage();
+        pdf.setFont('helvetica', 'bold').setFontSize(13).setTextColor(...AZUL);
+        pdf.text(`FOTOS · OS Nº ${numero}`, L, 22);
+        pdf.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(...CINZA);
+        pdf.text(`${vei.modelo || ''}${vei.placa ? ' · Placa ' + formatarPlaca(vei.placa) : ''}`, R, 22, { align: 'right' });
+        pdf.setDrawColor(...AZUL).setLineWidth(0.6).line(L, 26, R, 26);
+      }
+      const col = naPag % 2, lin = Math.floor(naPag / 2);
+      const x0 = L + col * (cw + gap), y0 = 32 + lin * (ch + gap);
+      pdf.setFillColor(243, 246, 250).roundedRect(x0, y0, cw, ch, 1.5, 1.5, 'F');
+      const k = Math.min(cw / f.w, ch / f.h);
+      const w = f.w * k, h = f.h * k;
+      try { pdf.addImage(f.dados, 'JPEG', x0 + (cw - w) / 2, y0 + (ch - h) / 2, w, h, `foto-${i}`, 'FAST'); } catch { /* foto ilegível */ }
+    });
   }
 
   // ---------- rodapé em todas as páginas ----------

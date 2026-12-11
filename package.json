@@ -1,6 +1,6 @@
 {
   "name": "sistema-mecanica",
-  "version": "1.2.19",
+  "version": "1.2.20",
   "private": true,
   "description": "BRAWIX — Sistema de gestão simplificada para oficina mecânica",
   "scripts": {
