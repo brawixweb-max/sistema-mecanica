@@ -128,9 +128,16 @@ export async function gerarPDF(tipo, d) {
   // ---------- identificação ----------
   y += 9;
   pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(20);
+  const cli = d.dados.cliente || {}, vei = d.dados.veiculo || {};
+  // veículo e placa em destaque, logo abaixo do cabeçalho
+  pdf.setFillColor(235, 241, 250).roundedRect(L, y - 5.5, W, 10, 1.5, 1.5, 'F');
+  pdf.setFont('helvetica', 'bold').setFontSize(12).setTextColor(...AZUL);
+  pdf.text(`${vei.modelo || 'Veículo'}`, L + 3, y + 1.2);
+  pdf.text(`Placa ${formatarPlaca(vei.placa) || '—'}`, R - 3, y + 1.2, { align: 'right' });
+  y += 13;
+  pdf.setFont('helvetica', 'bold').setFontSize(10).setTextColor(20);
   pdf.text('DADOS DO CLIENTE', L, y);
   pdf.setFont('helvetica', 'normal').setFontSize(10);
-  const cli = d.dados.cliente || {}, vei = d.dados.veiculo || {};
   const pares = [
     ['Cliente', cli.nome], ['Telefone', formatarTelefone(cli.telefone)],
     ['Veículo', vei.modelo], ['Placa', formatarPlaca(vei.placa)],
@@ -255,8 +262,10 @@ export async function gerarPDF(tipo, d) {
   }
 
   const blob = pdf.output('blob');
-  const nomeCliente = String(cli.nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
-  return { blob, nome: `${ehOS ? 'OS' : 'Orcamento'}-${numero}-${nomeCliente || 'cliente'}.pdf`, pix: codigoPix };
+  // nome do arquivo com o veículo e a placa (ex.: OS-0002-Etios-prata-IWT2C32.pdf)
+  const limpo = (t, n) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, n);
+  const partes = [ehOS ? 'OS' : 'Orcamento', numero, limpo(vei.modelo, 30) || 'veiculo', limpo(vei.placa, 8)].filter(Boolean);
+  return { blob, nome: `${partes.join('-')}.pdf`, pix: codigoPix };
 }
 
 /** Baixa as bibliotecas antecipadamente (o compartilhamento fica mais rápido). */
