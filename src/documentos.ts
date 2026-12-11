@@ -1,6 +1,7 @@
 import { Ctx, Env, HttpError, conflito, corpo, id, inteiro, json, paginacao, periodo, randomToken, registrar, texto } from './http';
 import { lerConfig, oficinaDe, pixDe } from './cadastros';
 import { PAGO_OS, financeiroOS, forma as lerForma, novaChave, registrarMovimento, recalcularOS, hojeBR, valorCentavos } from './financeiro';
+import { listarFotos } from './fotos';
 import { calcularItem, normalizarPlaca, textoBusca, totalizar, LIMITES, type ItemCalc } from '../public/js/comum.js';
 
 type Item = ItemCalc;
@@ -279,15 +280,16 @@ async function carregarOS(env: Env, oid: number) {
 export async function verOS(c: Ctx) {
   const oid = id(c.params.id);
   const o = await carregarOS(c.env, oid);
-  const [itens, orc, dados, pag] = await Promise.all([
+  const [itens, orc, dados, pag, fotos] = await Promise.all([
     c.env.DB.prepare(`SELECT id, ${COLS_ITEM}, criado_em, atualizado_em FROM os_itens WHERE os_id = ? AND removido_em IS NULL ORDER BY id`).bind(oid).all(),
     o.orcamento_id ? c.env.DB.prepare(`SELECT id, numero FROM orcamentos WHERE id = ?`).bind(o.orcamento_id).first() : null,
     o.snapshot ? Promise.resolve(JSON.parse(o.snapshot)) : dadosAoVivo(c.env, o.cliente_id, o.veiculo_id),
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM alocacoes WHERE os_id = ?`).bind(oid).first<{ n: number }>(),
+    listarFotos(c, oid),
   ]);
   delete o.trava;
   const financeiro = o.status === 'finalizada' ? await financeiroOS(c.env, o as never) : null;
-  return json({ ...o, snapshot: undefined, dados, itens: itens.results, orcamento: orc, financeiro, pode_excluir: !pag?.n && !o.pago_centavos });
+  return json({ ...o, snapshot: undefined, dados, itens: itens.results, orcamento: orc, financeiro, fotos, pode_excluir: !pag?.n && !o.pago_centavos });
 }
 
 export async function criarOS(c: Ctx) {
@@ -422,10 +424,11 @@ export async function excluirOS(c: Ctx) {
   if (pag?.n || o.pago_centavos) throw new HttpError(400, 'Esta OS tem pagamento registrado e não pode ser excluída. Se o serviço não foi feito, use Cancelar OS.');
   const r = await c.env.DB.batch([
     c.env.DB.prepare(`DELETE FROM os_itens WHERE os_id = ? AND EXISTS (SELECT 1 FROM ordens_servico WHERE id = ? AND ${semPag})`).bind(oid, oid, oid),
+    c.env.DB.prepare(`DELETE FROM os_fotos WHERE os_id = ? AND EXISTS (SELECT 1 FROM ordens_servico WHERE id = ? AND ${semPag})`).bind(oid, oid, oid),
     c.env.DB.prepare(`DELETE FROM ordens_servico WHERE id = ? AND ${semPag}`).bind(oid, oid),
     registrar(c.env, 'os', oid, 'excluida', c.user.id, { numero: o.numero, status_anterior: o.status, total: o.total, cliente_id: o.cliente_id }),
   ]);
-  if (!r[1].meta.changes) throw new HttpError(409, 'A OS recebeu um pagamento enquanto era excluída. Abra de novo e confira.');
+  if (!r[2].meta.changes) throw new HttpError(409, 'A OS recebeu um pagamento enquanto era excluída. Abra de novo e confira.');
   return json({ ok: true });
 }
 

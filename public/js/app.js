@@ -41,6 +41,7 @@ const I = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
   lixo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg>',
   mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 12v6M9 15l3 3 3-3"/></svg>',
   zap: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z"/></svg>',
@@ -657,6 +658,25 @@ async function compartilhar(tipo, doc, soPdf = false) {
     <a class="btn verde" target="_blank" rel="noopener" href="https://wa.me/${tel ? '55' + tel : ''}?text=${encodeURIComponent(msg)}" data-fechar>${I.zap} Abrir WhatsApp</a></div>`);
 }
 
+/** Reduz a foto no aparelho (lado maior até 1600 px, JPEG 80%) para ficar leve no envio e no banco. */
+async function reduzirFoto(arq) {
+  const MAX = 1600;
+  let fonte;
+  try { fonte = await createImageBitmap(arq, { imageOrientation: 'from-image' }); }
+  catch {
+    fonte = await new Promise((ok, falha) => { const img = new Image(); img.onload = () => ok(img); img.onerror = falha; img.src = URL.createObjectURL(arq); });
+  }
+  const w0 = fonte.width || fonte.naturalWidth, h0 = fonte.height || fonte.naturalHeight;
+  const k = Math.min(1, MAX / Math.max(w0, h0));
+  const w = Math.round(w0 * k), h = Math.round(h0 * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(fonte, 0, 0, w, h);
+  let blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8));
+  if (blob && blob.size > 1_400_000) blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.6));
+  if (!blob) throw new Error('foto');
+  return { blob, w, h };
+}
+
 /** Envia o orçamento ou a OS em PDF para o e-mail cadastrado do cliente (pelo servidor, via Resend). */
 async function enviarPorEmail(tipo, doc) {
   let cli;
@@ -932,6 +952,10 @@ async function telaOS(id) {
       <div style="margin-top:12px">${htmlTotais(o)}</div></div>
     <div class="card"><h2>Observações ${aberta ? `<button class="btn peq" id="obs">${I.edit} Editar</button>` : ''}</h2>
       <p style="white-space:pre-wrap;margin:0" class="${o.observacoes ? '' : 'muted'}">${o.observacoes ? esc(o.observacoes) : 'Nenhuma observação.'}</p></div>
+    <div class="card"><h2>Fotos ${o.status !== 'cancelada' ? `<button class="btn peq" id="addfoto">${I.camera} Adicionar</button>` : ''}</h2>
+      ${(o.fotos || []).length ? `<div class="fotos">${o.fotos.map((f) => `<button type="button" class="foto" data-foto="${f.id}"><img src="/api/fotos/${f.id}" alt="Foto da OS" loading="lazy"></button>`).join('')}</div>`
+        : '<p class="muted" style="margin:0">Nenhuma foto.</p>'}
+      <input type="file" id="arqfoto" accept="image/*" hidden></div>
     ${o.status === 'finalizada' && o.financeiro ? htmlPagamentoOS(o) : ''}
     ${o.status === 'cancelada' ? '<div class="aviso amarelo">OS cancelada: não entra nos relatórios nem nas cobranças.</div>' : ''}
     <div id="pixBox"></div>
@@ -994,6 +1018,32 @@ async function telaOS(id) {
     };
   }
   m.querySelector('#zap')?.addEventListener('click', () => compartilhar('os', o));
+  m.querySelector('#addfoto')?.addEventListener('click', () => m.querySelector('#arqfoto').click());
+  m.querySelector('#arqfoto')?.addEventListener('change', async (e) => {
+    const arq = e.target.files?.[0];
+    e.target.value = '';
+    if (!arq) return;
+    try {
+      estado('Preparando foto…');
+      const { blob, w, h } = await reduzirFoto(arq);
+      estado('Enviando foto…');
+      const r = await fetch(`/api/os/${id}/fotos?w=${w}&h=${h}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'image/jpeg', 'x-app': 'oficina' }, body: blob });
+      if (!r.ok) { let d = {}; try { d = await r.json(); } catch { /* sem corpo */ } throw new ApiErro(r.status, d); }
+      estado('Foto salva ✓', 'ok');
+      telaOS(id);
+    } catch (err) { erroTela(err.message && !(err instanceof ApiErro) ? new ApiErro(0, { erro: 'Não foi possível ler essa foto. Tente outra.' }) : err); }
+  });
+  m.querySelectorAll('[data-foto]').forEach((b) => (b.onclick = () => {
+    const fid = Number(b.dataset.foto);
+    modal(`<div class="foto-grande"><img src="/api/fotos/${fid}" alt="Foto da OS"></div>
+      <div class="botoes"><button class="btn perigo" id="excfoto">${I.lixo} Excluir</button><button class="btn" data-fechar>Fechar</button></div>`, (mm, fechar) => {
+      mm.querySelector('#excfoto').onclick = async () => {
+        fechar();
+        if (!(await confirmar('Excluir esta foto?', 'Ela sai da OS e não pode ser recuperada.', 'Excluir', 'perigo'))) return;
+        try { await api(`/fotos/${fid}`, { method: 'DELETE' }); toast('Foto excluída', 'ok'); telaOS(id); } catch (err) { erroTela(err); }
+      };
+    });
+  }));
   m.querySelector('#excos')?.addEventListener('click', async () => {
     const extra = o.status === 'finalizada' ? '<br><span class="muted">Ela também sai dos relatórios.</span>' : '';
     if (!(await confirmar('Excluir esta OS?', `OS #${num4(o.numero)} de ${esc(o.dados.cliente.nome)} será apagada e não pode ser recuperada.${extra}`, 'Excluir', 'perigo'))) return;

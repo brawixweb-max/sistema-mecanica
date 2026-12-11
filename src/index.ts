@@ -5,6 +5,7 @@ import * as cad from './cadastros';
 import * as doc from './documentos';
 import * as adm from './admin';
 import * as rel from './relatorios';
+import * as fot from './fotos';
 import * as fin from './financeiro';
 import * as desp from './despesas';
 
@@ -63,6 +64,9 @@ r('POST', '/api/os/:id/cancelar', doc.cancelarOS);
 r('POST', '/api/os/:id/recebimento', doc.registrarRecebimento);
 r('POST', '/api/os/:id/desfazer-recebimento', doc.desfazerRecebimento);
 r('POST', '/api/os/:id/email', rel.enviarOS);
+r('POST', '/api/os/:id/fotos', fot.adicionarFoto);
+r('GET', '/api/fotos/:id', fot.verFoto);
+r('DELETE', '/api/fotos/:id', fot.excluirFoto);
 r('POST', '/api/recebimentos', doc.recebimentoConjunto);
 
 r('GET', '/api/clientes/:id/financeiro', fin.financeiroCliente);

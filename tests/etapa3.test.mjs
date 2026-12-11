@@ -21,7 +21,14 @@ function cliente() {
     let dados = null; try { dados = await r.json(); } catch { /* */ }
     return { status: r.status, dados };
   };
-  return { get: (c) => req('GET', c), post: (c, b = {}) => req('POST', c, b), put: (c, b) => req('PUT', c, b), del: (c) => req('DELETE', c) };
+  const bruto = async (m, c, corpoBin, tipo) => {
+    const r = await fetch(BASE + '/api' + c, { method: m, headers: { 'content-type': tipo, 'x-app': 'oficina', ...(cookie ? { cookie } : {}) }, body: corpoBin });
+    let dados = null; try { dados = await r.clone().json(); } catch { /* */ }
+    return { status: r.status, dados, r };
+  };
+  return { get: (c) => req('GET', c), post: (c, b = {}) => req('POST', c, b), put: (c, b) => req('PUT', c, b), del: (c) => req('DELETE', c),
+    bin: (c, corpoBin, tipo = 'image/jpeg') => bruto('POST', c, corpoBin, tipo),
+    raw: (c) => fetch(BASE + '/api' + c, { headers: cookie ? { cookie } : {} }) };
 }
 const mec = cliente(), adm = cliente();
 await mec.post('/login', { login: 'mecanico', senha: 'Oficina@2026' });
@@ -336,6 +343,26 @@ await teste('remover veículo com histórico: sai da lista, documentos ficam', a
   assert.equal((await mec.get(`/clientes/${cli.id}`)).dados.veiculos.length, 0, 'some da lista');
   assert.equal((await mec.get(`/os/${osId}`)).status, 200, 'OS continua');
   assert.equal((await mec.get(`/veiculos/${cli.veiculo}`)).dados.ativo, 0);
+});
+
+await teste('fotos da OS: adicionar JPEG, ver, recusar não-JPEG, excluir', async () => {
+  const cli = await novoCliente('Cliente Fotos', '51981116666');
+  const osId = await osFinalizada(cli, 2000);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(500).fill(7), 0xff, 0xd9]);
+  assert.equal((await mec.bin(`/os/${osId}/fotos`, new Uint8Array([1, 2, 3, 4]))).status, 400, 'não é JPEG');
+  assert.equal((await mec.bin(`/os/${osId}/fotos`, jpeg, 'image/png')).status, 415);
+  const r = await mec.bin(`/os/${osId}/fotos?w=800&h=600`, jpeg);
+  assert.equal(r.status, 201, JSON.stringify(r.dados));
+  const os = (await mec.get(`/os/${osId}`)).dados;
+  assert.equal(os.fotos.length, 1);
+  const img = await mec.raw(`/fotos/${r.dados.id}`);
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await img.arrayBuffer()).byteLength, jpeg.length, 'mesmos bytes');
+  assert.equal((await fetch(BASE + `/api/fotos/${r.dados.id}`)).status, 401, 'sem login não vê');
+  assert.equal((await mec.del(`/fotos/${r.dados.id}`)).status, 200);
+  assert.equal((await mec.get(`/os/${osId}`)).dados.fotos.length, 0);
+  await mec.bin(`/os/${osId}/fotos`, jpeg);
+  assert.equal((await mec.del(`/os/${osId}`)).status, 200, 'OS com foto pode ser excluída');
 });
 
 // 10 --------------------------------------------------------------
